@@ -66,9 +66,19 @@ class LoadSkip
 		return '$song|$mod';
 	}
 
+	// no mod folder selected means the base game, which has nothing the picker could skip
+	public static function isBaseGame():Bool
+	{
+		if (Mods.currentModDirectory == null) return true;
+		return Mods.currentModDirectory.length < 1;
+	}
+
 	public static function needsAsk(song:String, difficulty:String):Bool
 	{
-		// one answer per song visit. base game songs get asked too, with empty lists
+		// one answer per song visit. base game songs go straight through: their lists come
+		// out empty, and an empty picker the player can't do anything with is just a stop.
+		if (isBaseGame()) return false;
+
 		var key:String = songKey(song, difficulty);
 		return askedKey != key;
 	}
