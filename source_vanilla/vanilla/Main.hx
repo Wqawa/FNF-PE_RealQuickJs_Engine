@@ -36,10 +36,6 @@ import haxe.io.Path;
 import vanilla.backend.Highscore;
 
 // NATIVE API STUFF, YOU CAN IGNORE THIS AND SCROLL //
-#if (linux && !debug)
-@:cppInclude('./external/gamemode_client.h')
-@:cppFileCode('#define GAMEMODE_AUTO')
-#end
 
 // // // // // // // // //
 class Main extends Sprite
