@@ -77,11 +77,13 @@ jobs:
           # haxelib git 在 macOS arm64 的 runner 上会段错误，直接按它的目录布局 clone。
           install_git_lib() {
             name="$1"; url="$2"; ref="$3"
-            dir="$HOME/haxelib/$name/git"
+            # haxelib 把点号存成逗号目录：grig.audio -> grig,audio
+            base=$(printf '%s' "$name" | tr '.' ',')
+            dir="$HOME/haxelib/$base/git"
             if [ ! -d "$dir/.git" ]; then git clone "$url" "$dir"; fi
             if [ -n "$ref" ]; then git -C "$dir" checkout "$ref"; fi
-            mkdir -p "$HOME/haxelib/$name"
-            printf 'git' > "$HOME/haxelib/$name/.current"
+            mkdir -p "$HOME/haxelib/$base"
+            printf 'git' > "$HOME/haxelib/$base/.current"
           }
           install_git_lib flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
           install_git_lib linc_luajit https://github.com/superpowers04/linc_luajit ''
@@ -90,8 +92,17 @@ jobs:
 
       - name: Reset lime config
         shell: bash
-        # runner 自带的 ~/.lime/config.xml 有大写 define，lime 会 putEnv 后抛异常。
-        run: rm -f "$HOME/.lime/config.xml"
+        # runner 的 ~/.hxcpp_config.xml 里有大写 define，lime 会 putEnv 后抛异常。
+        # 给一份空配置，让 ConfigHelper 不再从 runner 那儿继承。
+        run: |
+          mkdir -p .cache
+          cat > .cache/lime-config.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <config>
+          	<section id="defines"></section>
+          </config>
+          EOF
+          echo "LIME_CONFIG=$(pwd)/.cache/lime-config.xml" >> "$GITHUB_ENV"
 
       - name: Pinned libs and env check
         shell: bash
