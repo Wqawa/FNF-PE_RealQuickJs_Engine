@@ -5,49 +5,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag（留空用 build-<run_number>）'
+        description: '构建名（留空用 build-<run_number>）'
         required: false
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  # 先建好 release，三个 build job 再各传各的 zip，避免并发创建撞车。
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.tag.outputs.tag }}
-    steps:
-      - name: Resolve tag
-        id: tag
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          tag="${INPUT_TAG:-build-$RUN_NUMBER}"
-          tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '_')"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.tag.outputs.tag }}
-          SHA: ${{ github.sha }}
-        run: |
-          # 这个 job 没有 checkout，gh 找不到 git 仓库；直接走 API。
-          API="https://api.github.com/repos/$GITHUB_REPOSITORY"
-          if ! curl -fsS "$API/releases/tags/$TAG" \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            >/dev/null 2>&1; then
-            curl -fsS -X POST "$API/releases" \
-              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-              -H "Content-Type: application/json" \
-              -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"Manual build from $SHA\"}" \
-              >/dev/null
-          fi
-
   build:
-    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -69,10 +35,8 @@ jobs:
       # Windows 上 manage.sh 会拿 conhost 包一层并吃掉退出码，CI 里必须跳过。
       PE_IN_CONHOST: '1'
       PE_PLATFORM: ${{ matrix.platform }}
-      # windows-latest 只有 MSVC 14.4x，本地默认挡掉的那套在这里放开。
+      # windows-latest 只有 MSVC 14.4x/14.5x，本地默认挡掉的那套在这里放开。
       PE_ALLOW_MSVC_NEW: '1'
-      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +46,17 @@ jobs:
       - uses: krdlab/setup-haxe@master
         with:
           haxe-version: 4.3.7
+
+      - name: Resolve tag
+        id: tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          tag="${INPUT_TAG:-build-$RUN_NUMBER}"
+          tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '_')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Haxelib path
         shell: bash
@@ -117,13 +92,15 @@ jobs:
         shell: bash
         run: bash manage.sh --zh release
 
-      - name: Package and upload
+      - name: Package
         shell: bash
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -euo pipefail
           BIN="export/release/${{ matrix.out_dir }}/bin"
           [ -d "$BIN" ] || { echo "no build output: $BIN"; exit 1; }
-          ARCHIVE="RealQuickJS-${RELEASE_TAG}-${{ matrix.package }}.zip"
+          ARCHIVE="RealQuickJS-$TAG-${{ matrix.package }}.zip"
           ROOT="$(pwd)"
 
           # PNG/OGG 本来就压不动，ZIP_STORED 省时间；本地的 crash/testout 和上游 README 不进包。
@@ -146,25 +123,63 @@ jobs:
           ')
           fi
 
-          gh release upload "$RELEASE_TAG" "$ARCHIVE" --clobber
-          echo "uploaded $ARCHIVE"
+          # Artifact 免费版单包 500MB，完整包约 1GB，切成三段传。
+          SIZE=$(wc -c < "$ARCHIVE" | tr -d ' ')
+          CHUNK=$(( (SIZE + 2) / 3 ))
+          split -b "$CHUNK" "$ARCHIVE" "$ARCHIVE.part"
+          echo "split $ARCHIVE into 3 parts (chunk=$CHUNK)"
+
+      # 产物直接传 Artifact，不建 Release；三段各一个下载按钮。
+      - name: Upload artifact (part 1)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-part1
+          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}.zip.partaa
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload artifact (part 2)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-part2
+          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}.zip.partab
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload artifact (part 3)
+        uses: actions/upload-artifact@v4
+        with:
+          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-part3
+          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}.zip.partac
+          if-no-files-found: error
+          retention-days: 90
 
   summary:
-    needs: [prepare, build]
+    needs: build
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Download links
         env:
-          TAG: ${{ needs.prepare.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATUS: ${{ needs.build.result }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
+          tag="${INPUT_TAG:-build-$RUN_NUMBER}"
+          tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '_')"
           {
             echo "### 手动构建：$STATUS"
             echo
-            echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo "每个平台三段，点名字直接下载；同一平台的 part1/2/3 放同一目录后合并："
             echo
+            echo '```bash'
             for p in win64 linux64 macos; do
-              echo "- $p: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/RealQuickJS-$TAG-$p.zip"
+              echo "cat RealQuickJS-$tag-$p.zip.part* > RealQuickJS-$tag-$p.zip"
+            done
+            echo '```'
+            echo
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              --paginate --jq '.artifacts[] | [.name, .id] | @tsv' |
+            while IFS=$'\t' read -r name id; do
+              echo "- [$name]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$id)"
             done
           } >> "$GITHUB_STEP_SUMMARY"

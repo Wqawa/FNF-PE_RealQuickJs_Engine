@@ -98,10 +98,19 @@ C++ 工作负载 + Windows 10 SDK。
 2. `manage.sh --zh env` 体检，再编 QuickJS 静态库；
 3. `manage.sh --zh <平台> release` 编译；
 4. 把 `export/release/<平台>/bin` 整个打成 zip（含 assets、mods 空目录、
-   engine.txt、VLC 插件），上传到同一次运行的 GitHub Release；
-5. 运行结束后 Action 页面和 Release 页都能看到三个完整包的下载链接。
+   engine.txt、VLC 插件），切成三段作为 Artifact 上传到本次 Run；
+5. 运行结束后，Run 页面的 Artifacts 列表里每段都有一个下载按钮，
+   工作流摘要也会写出全部直达链接和合并命令。
 
-`tag` 不填就用 `build-<run_number>`。产物是三个独立 zip，不按平台拆包。
+`tag` 不填就用 `build-<run_number>`，它只进 Artifact 名字，不建 Release。
+切三段是因为 Artifact 免费版单包上限 500MB，而完整包约 1GB。下载后把同一平台
+的 `part1/2/3` 放同一目录：
+
+```bash
+cat RealQuickJS-<tag>-<平台>.zip.part* > RealQuickJS-<tag>-<平台>.zip
+```
+
+Artifact 默认保留 90 天。产物是三个独立 zip，不按平台拆包。
 Linux 包运行时还需要本机有 VLC/libvlc（hxvlc 链的是系统库）；Windows / macOS
 的 VLC 库已经在包里。
 
