@@ -97,10 +97,16 @@ C++ 工作负载 + Windows 10 SDK。
 1. 装 Haxe 4.3.7 + 上面那套固定版本 haxelib 库；
 2. `manage.sh --zh env` 体检，再编 QuickJS 静态库；
 3. `manage.sh --zh <平台> release` 编译；
-4. 只把 `export/release/<平台>/bin` 里的 `exe` / `dll` / `ndll` 按原目录结构
-   打成 `*-bin.zip`，作为 Artifact 上传到本次 Run；素材和 mods 不进包；
+4. 只把 `export/release/<平台>/bin` 里的二进制按原目录结构打成 `*-bin.zip`，
+   作为 Artifact 上传到本次 Run；素材和 mods 不进包。Windows / Linux 收
+   `exe` / `dll` / `ndll`；macOS 的主程序是没有后缀的
+   `*.app/Contents/MacOS/<名字>`，所以整个 `.app` 壳一起收，外加 `ndll` / `dylib`；
 5. 运行结束后，Run 页面的 Artifacts 列表里每个平台一个下载按钮，
    工作流摘要也会写出三个直达链接。
+
+CI 在 Linux / macOS 上把 `LIME_CONFIG` 指到一个不存在的文件，不让 lime 8.1.2
+去读 runner 的 `~/.hxcpp_config.xml`——那份配置里的大写 define 会让 neko 抛
+`std@put_env`。本地构建不用设这个变量。
 
 `tag` 不填就用 `build-<run_number>`，它只进 Artifact 名字，不建 Release。
 包里只有关键二进制：解压到已有 `bin` 目录里替换，或者自己从仓库的
