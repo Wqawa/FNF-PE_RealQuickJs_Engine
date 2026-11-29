@@ -127,6 +127,8 @@ class BaseOptionsMenu extends MusicBeatSubstate
 				openSubState(new LanguageSubState());
 			case 'delayCombo':
 				MusicBeatState.switchState(new NoteOffsetState());
+			case 'fpsPosition':
+				MusicBeatState.switchState(new FpsPositionState());
 		}
 	}
 

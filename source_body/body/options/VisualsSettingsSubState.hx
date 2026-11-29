@@ -129,6 +129,12 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 			BOOL);
 		addOption(option);
 		option.onChange = onChangeFPSCounter;
+
+		option = new Option('FPS Animations',
+			'If checked, the counter fades when you switch pages with F3.',
+			'fpsAnim',
+			BOOL);
+		addOption(option);
 		#end
 		
 		var option:Option = new Option('Pause Music:',

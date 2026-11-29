@@ -200,6 +200,10 @@ class PlayState extends MusicBeatState
 	public var healthBarBG(get, never):FlxSprite;
 	inline function get_healthBarBG():FlxSprite return (healthBar != null) ? healthBar.bg : null;
 	public var timeBar:Bar;
+	// Same rename as healthBarBG: 0.6.3 had a standalone timeBarBG sprite, 1.0 puts the
+	// frame inside Bar.bg. Cinematics events tween it by name, so keep the old name alive.
+	public var timeBarBG(get, never):FlxSprite;
+	inline function get_timeBarBG():FlxSprite return (timeBar != null) ? timeBar.bg : null;
 	var songPercent:Float = 0;
 
 	public var ratingsData:Array<Rating> = Rating.loadDefault();
@@ -2718,10 +2722,16 @@ class PlayState extends MusicBeatState
 			if(exclusions.contains(script.scriptName))
 				continue;
 
+			// budget first: once a script is out of time or calls this frame, the rest of
+			// its calls are dropped until the next one (see psychlua.ScriptBudget)
+			if(!psychlua.ScriptBudget.allow(script.scriptName)) continue;
+
 			// the F3 overlay times calls here: this is the loop scripts actually run through
+			var b0:Float = psychlua.ScriptBudget.begin(script.scriptName);
 			var t0:Float = debug.Perf.begin();
 			var myValue:Dynamic = script.call(funcToCall, args);
 			debug.Perf.end(script, t0);
+			psychlua.ScriptBudget.end(script.scriptName, b0);
 
 			if((myValue == LuaUtils.Function_StopLua || myValue == LuaUtils.Function_StopAll) && !excludeValues.contains(myValue) && !ignoreStops)
 			{
@@ -2760,9 +2770,13 @@ class PlayState extends MusicBeatState
 			if(script == null || script.isClosed() || !script.exists(funcToCall) || exclusions.contains(script.origin))
 				continue;
 
+			if(!psychlua.ScriptBudget.allow(script.origin)) continue;
+
+			var b0:Float = psychlua.ScriptBudget.begin(script.origin);
 			var t0:Float = debug.Perf.begin();
 			var callValue = script.call(funcToCall, args);
 			debug.Perf.end(script, t0);
+			psychlua.ScriptBudget.end(script.origin, b0);
 			if(callValue != null)
 			{
 				var myValue:Dynamic = callValue.returnValue;

@@ -333,75 +333,35 @@ class FreeplayState extends MusicBeatState
 			persistentUpdate = false;
 			openSubState(new GameplayChangersSubstate());
 		}
+
 		else if(FlxG.keys.justPressed.SPACE)
 		{
 			if(instPlaying != curSelected && !player.playingMusic)
 			{
+				// normally already prepared by the idle pass, this is the safety net
+				buildPreview();
+
 				destroyFreeplayVocals();
 				FlxG.sound.music.volume = 0;
 
-				Mods.currentModDirectory = songs[curSelected].folder;
-				var poop:String = Highscore.formatSong(songs[curSelected].songName.toLowerCase(), curDifficulty);
-				Song.loadFromJson(poop, songs[curSelected].songName.toLowerCase());
-				if (PlayState.SONG.needsVoices)
+				if (previewSongData != null)
 				{
-					vocals = new FlxSound();
-					try
+					PlayState.SONG = previewSongData;
+					if (previewSongData.needsVoices == true)
 					{
-						var playerVocals:String = getVocalFromCharacter(PlayState.SONG.player1);
-						var loadedVocals = Paths.voices(PlayState.SONG.song, (playerVocals != null && playerVocals.length > 0) ? playerVocals : 'Player');
-						if(loadedVocals == null) loadedVocals = Paths.voices(PlayState.SONG.song);
-						
-						if(loadedVocals != null && loadedVocals.length > 0)
-						{
-							vocals.loadEmbedded(loadedVocals);
-							FlxG.sound.list.add(vocals);
-							vocals.persist = vocals.looped = true;
-							vocals.volume = 0.8;
-							vocals.play();
-							vocals.pause();
-						}
-						else vocals = FlxDestroyUtil.destroy(vocals);
+						vocals = makePreviewVocal(previewVocals[0]);
+						opponentVocals = makePreviewVocal(previewVocals[1]);
 					}
-					catch(e:Dynamic)
-					{
-						vocals = FlxDestroyUtil.destroy(vocals);
-					}
-					
-					opponentVocals = new FlxSound();
-					try
-					{
-						//trace('please work...');
-						var oppVocals:String = getVocalFromCharacter(PlayState.SONG.player2);
-						var loadedVocals = Paths.voices(PlayState.SONG.song, (oppVocals != null && oppVocals.length > 0) ? oppVocals : 'Opponent');
-						
-						if(loadedVocals != null && loadedVocals.length > 0)
-						{
-							opponentVocals.loadEmbedded(loadedVocals);
-							FlxG.sound.list.add(opponentVocals);
-							opponentVocals.persist = opponentVocals.looped = true;
-							opponentVocals.volume = 0.8;
-							opponentVocals.play();
-							opponentVocals.pause();
-							//trace('yaaay!!');
-						}
-						else opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
-					}
-					catch(e:Dynamic)
-					{
-						//trace('FUUUCK');
-						opponentVocals = FlxDestroyUtil.destroy(opponentVocals);
-					}
+
+					FlxG.sound.playMusic(previewInst, 0.8);
+					FlxG.sound.music.pause();
+					instPlaying = curSelected;
+
+					player.playingMusic = true;
+					player.curTime = 0;
+					player.switchPlayMusic();
+					player.pauseOrResume(true);
 				}
-
-				FlxG.sound.playMusic(Paths.inst(PlayState.SONG.song), 0.8);
-				FlxG.sound.music.pause();
-				instPlaying = curSelected;
-
-				player.playingMusic = true;
-				player.curTime = 0;
-				player.switchPlayMusic();
-				player.pauseOrResume(true);
 			}
 			else if (instPlaying == curSelected && player.playingMusic)
 			{
@@ -449,6 +409,7 @@ class FreeplayState extends MusicBeatState
 			}
 			function startSong():Void
 			{
+				dropPreview();
 				LoadingState.prepareToSong();
 				LoadingState.loadAndSwitchState(new PlayState());
 				#if !SHOW_LOADING_SCREEN FlxG.sound.music.stop(); #end
@@ -474,6 +435,22 @@ class FreeplayState extends MusicBeatState
 			FlxG.sound.play(Paths.sound('scrollMenu'));
 		}
 
+		// once the list sits still, prepare the preview so SPACE has nothing to decode
+		if (!player.playingMusic)
+		{
+			var key:String = currentPreviewKey();
+			if (key != seenKey)
+			{
+				seenKey = key;
+				settle = 0;
+			}
+			else if (previewKey != key)
+			{
+				settle += elapsed;
+				if (settle > 0.6) buildPreview();
+			}
+		}
+
 		updateTexts(elapsed);
 		super.update(elapsed);
 
@@ -493,6 +470,88 @@ class FreeplayState extends MusicBeatState
 		}
 		catch (e:Dynamic) {}
 		return null;
+	}
+
+	// ---------------------------------------------------------------- preview cache
+	// Decoding the inst and the vocals on the SPACE press froze the list for a few hundred
+	// ms. Build them once the selection stops moving, then SPACE only starts playback.
+	static var previewKey:String = '';
+	static var previewSongData:Dynamic = null;
+	static var previewInst:openfl.media.Sound = null;
+	static var previewVocals:Array<openfl.media.Sound> = [];
+
+	var seenKey:String = '';
+	var settle:Float = 0;
+
+	function currentPreviewKey():String
+		return '${songs[curSelected].songName.toLowerCase()}|$curDifficulty|${songs[curSelected].folder}';
+
+	static function dropPreview():Void
+	{
+		previewKey = '';
+		previewSongData = null;
+		previewInst = null;
+		previewVocals = [];
+	}
+
+	// the chart is parsed and the audio decoded here; everything was re-done on every
+	// SPACE press before, that is what the hitch was
+	function buildPreview():Void
+	{
+		var key:String = currentPreviewKey();
+		if (previewKey == key && previewSongData != null) return;
+
+		dropPreview();
+		var songLower:String = songs[curSelected].songName.toLowerCase();
+
+		try
+		{
+			Mods.currentModDirectory = songs[curSelected].folder;
+			var poop:String = Highscore.formatSong(songLower, curDifficulty);
+			var data:Dynamic = Song.loadFromJson(poop, songLower);
+			if (data == null) return;
+
+			previewSongData = data;
+			previewInst = Paths.inst(data.song);
+
+			if (data.needsVoices == true)
+				previewVocals = [voiceFor(data.player1, 'Player'), voiceFor(data.player2, 'Opponent')];
+
+			previewKey = key;
+		}
+		catch (e:Dynamic) {}
+	}
+
+	function voiceFor(character:String, fallback:String):openfl.media.Sound
+	{
+		try
+		{
+			var postfix:String = getVocalFromCharacter(character);
+			var s = Paths.voices(PlayState.SONG.song, (postfix != null && postfix.length > 0) ? postfix : fallback);
+			if (s == null) s = Paths.voices(PlayState.SONG.song);
+			return s;
+		}
+		catch (e:Dynamic) {}
+		return null;
+	}
+
+	function makePreviewVocal(sound:openfl.media.Sound):FlxSound
+	{
+		if (sound == null) return null;
+
+		var made = new FlxSound();
+		try
+		{
+			made.loadEmbedded(sound);
+			FlxG.sound.list.add(made);
+			made.persist = made.looped = true;
+			made.volume = 0.8;
+			made.play();
+			made.pause();
+			return made;
+		}
+		catch (e:Dynamic) {}
+		return FlxDestroyUtil.destroy(made);
 	}
 
 	public static function destroyFreeplayVocals() {
@@ -617,6 +676,7 @@ class FreeplayState extends MusicBeatState
 	{
 		super.destroy();
 
+		dropPreview();
 		FlxG.autoPause = ClientPrefs.data.autoPause;
 		if (!FlxG.sound.music.playing && !stopMusicPlay)
 			FlxG.sound.playMusic(Paths.music('freakyMenu'));

@@ -30,6 +30,11 @@ class MusicPlayer extends FlxGroup
 
 	var wasPlaying:Bool;
 
+	// swapped with a fade instead of flipping visibility, the freeplay texts and the player
+	// share the right side of the screen so they can crossfade
+	var outParts:Array<{spr:FlxSprite, base:Float}> = [];
+	var inParts:Array<{spr:FlxSprite, base:Float}> = [];
+
 	var holdPitchTime:Float = 0;
 	var playbackRate(default, set):Float = 1;
 
@@ -77,6 +82,16 @@ class MusicPlayer extends FlxGroup
 		playbackTxt = new FlxText(FlxG.width * 0.6, 20, 0, "", 32);
 		playbackTxt.setFormat(Paths.font("vcr.ttf"), 32, FlxColor.WHITE);
 		add(playbackTxt);
+
+		// everything that has to fade when the preview starts or stops
+		for (spr in [instance.scoreBG, instance.scoreText, instance.diffText])
+			outParts.push({spr: spr, base: spr.alpha});
+
+		for (spr in [songTxt, timeTxt, songBG, playbackTxt, playbackBG, progressBar])
+			inParts.push({spr: spr, base: spr.alpha});
+
+		for (spr in playbackSymbols)
+			inParts.push({spr: spr, base: spr.alpha});
 
 		switchPlayMusic();
 	}
@@ -241,16 +256,39 @@ class MusicPlayer extends FlxGroup
 		}
 	}
 
+	// 0.16s is enough to read as a transition and short enough to feel instant
+	function crossfade(show:Bool):Void
+	{
+		var incoming:Array<{spr:FlxSprite, base:Float}> = show ? inParts : outParts;
+		var outgoing:Array<{spr:FlxSprite, base:Float}> = show ? outParts : inParts;
+
+		for (e in outgoing)
+		{
+			if (!e.spr.visible || e.spr.alpha <= 0) continue;
+			FlxTween.cancelTweensOf(e.spr);
+			FlxTween.tween(e.spr, {alpha: 0}, 0.12, {ease: FlxEase.quadIn, onComplete: function(_) { e.spr.visible = false; }});
+		}
+
+		for (e in incoming)
+		{
+			e.spr.visible = true;
+			e.spr.alpha = 0;
+			FlxTween.cancelTweensOf(e.spr);
+			FlxTween.tween(e.spr, {alpha: e.base}, 0.16, {ease: FlxEase.quadOut});
+		}
+	}
+
 	public function switchPlayMusic()
 	{
 		FlxG.autoPause = (!playingMusic && ClientPrefs.data.autoPause);
-		active = visible = playingMusic;
+		// stay on stage while fading out, hiding it here would cut the transition
+		active = playingMusic;
 
-		instance.scoreBG.visible = instance.diffText.visible = instance.scoreText.visible = !playingMusic; //Hide Freeplay texts and boxes if playingMusic is true
-		songTxt.visible = timeTxt.visible = songBG.visible = playbackTxt.visible = playbackBG.visible = progressBar.visible = playingMusic; //Show Music Player texts and boxes if playingMusic is true
-
-		for (i in playbackSymbols)
-			i.visible = playingMusic;
+		crossfade(playingMusic);
+		if (playingMusic) visible = true;
+		else
+			// keep the group on stage until the fade out is done
+			new FlxTimer().start(0.16, function(_) { if (!playingMusic) visible = false; });
 		
 		holdPitchTime = 0;
 		instance.holdTime = 0;

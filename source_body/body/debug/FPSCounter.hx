@@ -1,28 +1,32 @@
 package debug;
 
 import backend.ClientPrefs;
-import backend.Paths;
+import debug.fps.FpsContext;
+import debug.fps.FpsPages;
+import debug.fps.FpsPanel;
+import debug.fps.FpsSections;
+import debug.fps.FpsStats;
 import flixel.FlxG;
 import flixel.input.keyboard.FlxKey;
-import flixel.util.FlxStringUtil;
 import openfl.display.DisplayObjectContainer;
-import openfl.display.Shape;
-import openfl.display.Sprite;
 import openfl.text.TextField;
 import openfl.text.TextFieldAutoSize;
 import openfl.text.TextFormat;
-import psychlua.IScriptHost;
 
 /**
-	The FPS class provides an easy-to-use monitor to display
-	the current frame rate of an OpenFL project
+	FPS / debug overlay.
+
+	Kept deliberately thin: this class owns the timing, the page list and the animation,
+	while debug.fps.FpsPanel does the drawing and debug.fps.FpsSections decides what each
+	section prints. Pages look like "compact:fps,mem" and live in ClientPrefs.fpsPages,
+	every page keeps its own position.
 **/
 class FPSCounter extends TextField
 {
 	/**
 		The current frame rate, expressed using frames-per-second
 	**/
-	public var currentFPS(default, null):Int;
+	public var currentFPS(default, null):Int = 0;
 
 	// logic ticks per second; render frames never show this
 	public var calcFPS(default, null):Int = 0;
@@ -35,34 +39,41 @@ class FPSCounter extends TextField
 	// reserved heap, useful next to memoryMegas
 	public var totalMegas(get, never):Float;
 
-	// F3 cycles pages: one window and a scroll, the full list never fits on screen
+	// kept for old scripts; the page order now comes from prefs
 	public static inline var PAGE_OFF:Int = 0;
-	public static inline var PAGE_SUMMARY:Int = 1;
-	public static inline var PAGE_GAME:Int = 2;
-	public static inline var PAGE_SCRIPTS:Int = 3;
-	public static inline var PAGE_TEXTURES:Int = 4;
-	public static inline var PAGES:Int = 5;
 
-	public var page:Int = PAGE_OFF;
-	public var detailed:Bool = false;
+	public var page:Int = 0;
 
-	// the visible boxes. the text field stays empty and only carries x/y and visibility
-	public var panel:Sprite;
+	// the position editor switches pages by itself, don't let F3 do it twice
+	public var inputLocked:Bool = false;
 
-	static inline var PAD:Float = 3;
-	static inline var GAP:Float = 5;
-	static inline var MARGIN:Float = 6;
-	static inline var BLOCKS:Int = 5;
-	static inline var FONT_SIZE:Int = 13;
-	static inline var BG_COLOR:Int = 0x000000;
-	static inline var BG_ALPHA:Float = 0.55;
-	static inline var SCROLL_STEP:Float = 48;
-	static final FONT:String = '_sans';
+	// the drawing half, added to the stage by Main next to this field
+	public var panel(default, null):FpsPanel;
 
-	var boxes:Array<Shape> = [];
-	var labels:Array<TextField> = [];
+	// pass-throughs for the position editor
+	public var contentW(get, never):Float;
+	public var contentH(get, never):Float;
+	public var posX(get, never):Float;
+	public var posY(get, never):Float;
 
-	@:noCompletion private var times:Array<Float>;
+	inline function get_contentW():Float return (panel != null) ? panel.contentW : 0;
+	inline function get_contentH():Float return (panel != null) ? panel.contentH : 0;
+	inline function get_posX():Float return (panel != null) ? panel.posX : 0;
+	inline function get_posY():Float return (panel != null) ? panel.posY : 0;
+
+	static inline var FADE_OUT:Float = 80;
+	static inline var FADE_IN:Float = 130;
+
+	var ctx:FpsContext = new FpsContext();
+	var stats:FpsStats = new FpsStats();
+
+	var pages:Array<String> = [];
+
+	var anim:Float = 1; // 0 hidden, 1 shown
+	var animDir:Int = 0; // -1 fading out, 1 fading in
+	var animPending:Int = -1; // page waiting behind the fade
+
+	@:noCompletion private var times:Array<Float> = [];
 
 	public function new(x:Float = 10, y:Float = 10, color:Int = 0x000000)
 	{
@@ -71,45 +82,15 @@ class FPSCounter extends TextField
 		this.x = x;
 		this.y = y;
 
-		currentFPS = 0;
 		selectable = false;
 		mouseEnabled = false;
-		defaultTextFormat = new TextFormat(FONT, FONT_SIZE, color);
+		defaultTextFormat = new TextFormat('_sans', 12, color);
 		autoSize = TextFieldAutoSize.LEFT;
 		multiline = true;
 		text = '';
 
-		times = [];
-
-		panel = new Sprite();
-		panel.x = 0;
-		panel.y = 0;
-		panel.mouseEnabled = false;
-		panel.visible = false;
-
-		// every box first, then every label, so a box never covers the text above it
-		for (i in 0...BLOCKS)
-		{
-			var box = new Shape();
-			box.visible = false;
-			panel.addChild(box);
-			boxes.push(box);
-		}
-
-		for (i in 0...BLOCKS)
-		{
-			var label = new TextField();
-			label.selectable = false;
-			label.mouseEnabled = false;
-			label.multiline = true;
-			label.wordWrap = false;
-			label.x = PAD;
-			label.defaultTextFormat = new TextFormat(FONT, FONT_SIZE, 0xFFFFFFFF);
-			label.autoSize = TextFieldAutoSize.LEFT;
-			label.visible = false;
-			panel.addChild(label);
-			labels.push(label);
-		}
+		panel = new FpsPanel();
+		loadPages();
 
 		// logic and draw rates are separate settings, show both
 		FlxG.signals.preUpdate.add(onUpdateStart);
@@ -119,6 +100,125 @@ class FPSCounter extends TextField
 		FlxG.signals.focusLost.add(onFocusLost);
 		FlxG.signals.focusGained.add(onFocusGained);
 	}
+
+	// ---------------------------------------------------------------- pages
+
+	public var pageCount(get, never):Int;
+
+	inline function get_pageCount():Int
+		return pages.length;
+
+	public function reloadPages():Void
+	{
+		loadPages();
+		if (page >= pages.length) page = 0;
+		syncPosLength();
+		updateText();
+	}
+
+	function loadPages():Void
+	{
+		var raw:Array<String> = ClientPrefs.data.fpsPages;
+		pages = [];
+		if (raw != null)
+		{
+			for (p in raw)
+				if (p != null && p.length > 0) pages.push(p);
+		}
+		if (pages.length == 0)
+			for (p in FpsPages.DEFAULTS) pages.push(p);
+	}
+
+	public inline function pageConfig(i:Int):String
+		return (i >= 0 && i < pages.length) ? pages[i] : '';
+
+	public function setPageConfig(i:Int, cfg:String):Void
+	{
+		if (i < 0 || i >= pages.length) return;
+		pages[i] = cfg;
+		savePages();
+		if (i == page) updateText();
+	}
+
+	public function addPage(cfg:String):Int
+	{
+		pages.push(cfg);
+		syncPosLength();
+		savePages();
+		return pages.length - 1;
+	}
+
+	public function removePage(i:Int):Void
+	{
+		if (pages.length <= 1 || i < 0 || i >= pages.length) return;
+		pages.splice(i, 1);
+
+		// drop the position that belonged to it
+		var off:Array<Int> = ClientPrefs.data.fpsPos;
+		if (off != null && off.length > i * 2 + 1) off.splice(i * 2, 2);
+		syncPosLength();
+
+		if (page >= pages.length) page = pages.length - 1;
+		savePages();
+		updateText();
+	}
+
+	function savePages():Void
+		ClientPrefs.data.fpsPages = pages.copy();
+
+	// ---------------------------------------------------------------- position
+
+	// offsets live in one flat array, two ints per page, in game units
+	function syncPosLength():Void
+	{
+		var off:Array<Int> = ClientPrefs.data.fpsPos;
+		if (off == null) ClientPrefs.data.fpsPos = off = [];
+
+		// page 0 sets the default for the pages that were never placed
+		var defX:Int = (off.length > 0) ? off[0] : 10;
+		var defY:Int = (off.length > 1) ? off[1] : 6;
+
+		var need:Int = pages.length * 2;
+		while (off.length < need)
+		{
+			off.push(defX);
+			off.push(defY);
+		}
+		while (off.length > need && off.length > 2) off.pop();
+	}
+
+	public function pageX(i:Int):Int
+	{
+		var off:Array<Int> = ClientPrefs.data.fpsPos;
+		var p:Int = i * 2;
+		if (off != null && off.length > p) return off[p];
+		return (off != null && off.length > 0) ? off[0] : 10;
+	}
+
+	public function pageY(i:Int):Int
+	{
+		var off:Array<Int> = ClientPrefs.data.fpsPos;
+		var p:Int = i * 2 + 1;
+		if (off != null && off.length > p) return off[p];
+		return (off != null && off.length > 1) ? off[1] : 6;
+	}
+
+	public function setPagePos(i:Int, x:Int, y:Int):Void
+	{
+		syncPosLength();
+		var off:Array<Int> = ClientPrefs.data.fpsPos;
+		var p:Int = i * 2;
+		if (off.length <= p + 1) return;
+		off[p] = x;
+		off[p + 1] = y;
+		if (i == page) updateText();
+	}
+
+	// window pixels per game unit, used by the position editor
+	public static function scaleFactor():Float
+		return FpsPanel.scaleFactor();
+
+	// ---------------------------------------------------------------- timing
 
 	// autoPause stops update on focus loss, no point repainting
 	var focused:Bool = true;
@@ -130,29 +230,78 @@ class FPSCounter extends TextField
 	var calcWindowStart:Float = 0;
 	static var defaultToggle:Array<FlxKey> = [F3];
 
-	// Microseconds. Recorded every frame, shown on the summary page.
+	// Microseconds. Recorded every frame, shown on the perf section.
 	var updateUs:Float = 0;
 	var drawUs:Float = 0;
 	var updateStart:Float = 0;
 	var drawStart:Float = 0;
 
-	// How far the current page is scrolled up, in pixels.
-	var scrollY:Float = 0;
-	var contentH:Float = 0;
-
 	function onUpdateStart():Void
-	{
 		updateStart = Perf.micros();
-	}
 
 	function onDrawStart():Void
-	{
 		drawStart = Perf.micros();
-	}
 
 	function onDrawEnd():Void
-	{
 		drawUs = Perf.micros() - drawStart;
+
+	public function nextPage():Void
+		switchPage((page + 1) % pages.length);
+
+	function switchPage(next:Int):Void
+	{
+		if (ClientPrefs.data.fpsAnim)
+		{
+			// let the old page fade out, the new one builds when it's gone
+			animPending = next;
+			animDir = -1;
+			return;
+		}
+
+		applyPage(next);
+		anim = 1;
+		animDir = 0;
+		updateText();
+	}
+
+	function applyPage(i:Int):Void
+	{
+		page = i;
+		if (panel != null) panel.resetScroll();
+		stats.resetWindow();
+		animPending = -1;
+	}
+
+	function stepAnim(dt:Float):Void
+	{
+		if (animDir == 0) return;
+
+		if (animDir < 0)
+		{
+			anim -= dt / FADE_OUT;
+			if (anim <= 0)
+			{
+				anim = 0;
+				if (animPending >= 0)
+				{
+					applyPage(animPending);
+					animPending = -1;
+					updateText();
+				}
+				animDir = 1;
+			}
+		}
+		else
+		{
+			anim += dt / FADE_IN;
+			if (anim >= 1)
+			{
+				anim = 1;
+				animDir = 0;
+			}
+		}
+
+		if (panel != null) panel.place(pageX(page), pageY(page), anim);
 	}
 
 	function onUpdateTick():Void
@@ -162,20 +311,14 @@ class FPSCounter extends TextField
 		// here, not __enterFrame: justPressed lasts one logic tick, draw can be slower
 		var toggle:Array<FlxKey> = (ClientPrefs.keyBinds != null) ? ClientPrefs.keyBinds.get('fps_debug') : null;
 		if (toggle == null) toggle = defaultToggle;
-		if (FlxG.keys.anyJustPressed(toggle))
-		{
-			page = (page + 1) % PAGES;
-			detailed = (page != PAGE_OFF);
-			scrollY = 0;
-			statNext = 0; // don't show the previous page's numbers on the new one
-			updateText();
-		}
+		if (!inputLocked && FlxG.keys.anyJustPressed(toggle))
+			nextPage();
 
-		// wheel scrolls the open page
-		if (page != PAGE_OFF)
+		// wheel scrolls an open list page
+		if (!FpsPages.isCompact(pageConfig(page)))
 		{
 			var wheel:Int = FlxG.mouse.wheel;
-			if (wheel != 0) scrollY -= wheel * SCROLL_STEP;
+			if (wheel != 0 && panel != null) panel.scrollBy(wheel);
 		}
 
 		var now:Float = haxe.Timer.stamp() * 1000;
@@ -198,6 +341,9 @@ class FPSCounter extends TextField
 		final now:Float = haxe.Timer.stamp() * 1000;
 		times.push(now);
 		while (times[0] < now - 1000) times.shift();
+
+		stepAnim(deltaTime);
+
 		// prevents the overlay from updating every frame, why would you need to anyways @crowplexus
 		if (deltaTimeout < 50) {
 			deltaTimeout += deltaTime;
@@ -218,16 +364,50 @@ class FPSCounter extends TextField
 
 		attachPanel();
 
-		Perf.on = detailed;
-		if (detailed) collect(Perf.micros());
+		var cfg:String = pageConfig(page);
 
-		// the text field is only an anchor now, everything goes through the boxes
+		ctx.fps = currentFPS;
+		ctx.drawFps = ClientPrefs.data.drawFramerate;
+		ctx.updateFps = ClientPrefs.data.updateFramerate;
+		ctx.calcFps = calcFPS;
+		ctx.updateUs = updateUs;
+		ctx.drawUs = drawUs;
+		ctx.mem = memoryMegas;
+		ctx.memTotal = totalMegas;
+
+		if (FpsSections.anyNeedStats(cfg)) stats.refresh();
+		else Perf.on = false;
+
+		// the text field is only an anchor now, everything goes through the panel
 		text = '';
-		layout(pageBlocks());
 
-		// below half the draw rate and the top block goes red
-		var color:Int = (currentFPS < FlxG.drawFramerate * 0.5) ? 0xFFFF0000 : 0xFFFFFFFF;
-		if (labels[0].textColor != color) labels[0].textColor = color;
+		var sections:Array<String> = FpsPages.sectionsOf(cfg);
+
+		if (FpsPages.isCompact(cfg))
+		{
+			var lines:Array<String> = [];
+			for (name in sections)
+			{
+				if (name == 'fps' || name.length == 0) continue;
+				var b:String = FpsSections.build(name, ctx, stats);
+				if (b != null) lines.push(b);
+			}
+
+			var bad:Bool = currentFPS < ctx.drawFps * 0.5;
+			panel.showCompact(Std.string(currentFPS), bad ? 0xFFFF3B3B : 0xFFFFFFFF, lines);
+		}
+		else
+		{
+			var blocks:Array<String> = [];
+			for (name in sections)
+			{
+				var b:String = FpsSections.build(name, ctx, stats);
+				if (b != null) blocks.push(b);
+			}
+			panel.showList(blocks);
+		}
+
+		panel.place(pageX(page), pageY(page), anim);
 	}
 
 	// reattach on every refresh: state switches can rebuild the stage
@@ -245,350 +425,6 @@ class FPSCounter extends TextField
 		{
 			trace('fps panel reparent failed: ' + e);
 		}
-	}
-
-	// left aligned, top to bottom, scrolled by scrollY. skip fully off-screen blocks
-	function layout(blocks:Array<String>):Void
-	{
-		var screenH:Float = (panel.stage != null) ? panel.stage.stageHeight : FlxG.height;
-
-		var count:Int = Std.int(Math.min(blocks.length, BLOCKS));
-
-		for (i in 0...BLOCKS)
-		{
-			var label = labels[i];
-			if (i >= count || blocks[i] == null || blocks[i].length == 0)
-			{
-				label.visible = false;
-				boxes[i].visible = false;
-				continue;
-			}
-			label.text = blocks[i];
-		}
-
-		// keep the scroll inside the page
-		var viewH:Float = screenH - MARGIN * 2;
-		var maxScroll:Float = contentH - viewH;
-		if (maxScroll < 0) maxScroll = 0;
-		if (scrollY > maxScroll) scrollY = maxScroll;
-		if (scrollY < 0) scrollY = 0;
-
-		var y:Float = MARGIN - scrollY;
-		for (i in 0...count)
-		{
-			var label = labels[i];
-			var box = boxes[i];
-
-			// textHeight relayouts on demand in openfl, so this is the real size
-			var h:Float = label.textHeight;
-
-			// fully off screen, no point drawing it
-			if (y + h + PAD * 2 < 0 || y > screenH)
-			{
-				label.visible = false;
-				box.visible = false;
-				y += h + PAD * 2 + GAP;
-				continue;
-			}
-
-			label.visible = true;
-			box.visible = true;
-			label.x = MARGIN + PAD;
-			label.y = y + PAD;
-
-			box.graphics.clear();
-			box.graphics.beginFill(BG_COLOR, BG_ALPHA);
-			box.graphics.drawRoundRect(MARGIN, y, label.textWidth + PAD * 2, h + PAD * 2, 4, 4);
-			box.graphics.endFill();
-
-			y += h + PAD * 2 + GAP;
-		}
-
-		contentH = y + scrollY + MARGIN;
-	}
-
-	function pageBlocks():Array<String>
-	{
-		var out:Array<String> = [];
-
-		switch (page)
-		{
-			case PAGE_SCRIPTS:
-				out.push(scriptBlock.length > 0 ? scriptBlock : 'scripts   none loaded');
-
-			case PAGE_TEXTURES:
-				out.push(texBlock.length > 0 ? texBlock : 'textures   none tracked');
-
-			case PAGE_GAME:
-				out.push(gameBlock.length > 0 ? gameBlock : 'game   no PlayState');
-
-			case PAGE_SUMMARY:
-				out.push('FPS $currentFPS / ${ClientPrefs.data.drawFramerate}   Calc $calcFPS / ${ClientPrefs.data.updateFramerate}'
-					+ '\nupdate ${fmtMs(updateUs)}   draw ${fmtMs(drawUs)}'
-					+ '\n${whereAmI()}');
-				out.push('heap ${FlxStringUtil.formatBytes(memoryMegas)} / ${FlxStringUtil.formatBytes(totalMegas)}'
-					+ '\naudio $audioCount'
-					+ '\ntex $texCount   RAM ${FlxStringUtil.formatBytes(texRam)}   VRAM ${FlxStringUtil.formatBytes(texVram)}');
-				if (charBlock.length > 0) out.push(charBlock);
-
-			default:
-				out.push('FPS $currentFPS   heap ${FlxStringUtil.formatBytes(memoryMegas)}');
-				var here:String = whereAmI();
-				if (here.length > 0) out.push(here);
-		}
-
-		return out;
-	}
-
-	// Live numbers, refreshed on their own slower beat than the text itself.
-	var texCount:Int = 0;
-	var texRam:Float = 0;
-	var texVram:Float = 0;
-	var audioCount:Int = 0;
-	var charLines:Array<String> = [];
-	var luaCount:Int = 0;
-	var hxCount:Int = 0;
-	var jsCount:Int = 0;
-	var scriptUs:Float = 0;
-	var jsHeap:Float = 0;
-	var statNext:Float = 0;
-
-	// rebuilt once per collect, not once per frame
-	var scriptBlock:String = '';
-	var charBlock:String = '';
-	var texBlock:String = '';
-	var gameBlock:String = '';
-
-	static inline var STAT_INTERVAL:Float = 250000; // 250 ms, in microseconds
-
-	function collect(now:Float):Void
-	{
-		if (now < statNext) return;
-		statNext = now + STAT_INTERVAL;
-
-		// a state switch can free things mid-walk; the debug panel must never break a song
-		try
-		{
-			jsHeap = jsruntime.QuickJSHandler.heapBytes();
-			collectTextures();
-			collectChars();
-			collectScripts();
-			collectGame();
-		}
-		catch (e:Dynamic) {}
-
-		// window based: the next read starts counting from zero
-		Perf.resetScripts();
-	}
-
-	function collectTextures():Void
-	{
-		texCount = 0;
-		texRam = 0;
-		texVram = 0;
-		audioCount = 0;
-		texBlock = '';
-
-		var rows:Array<{name:String, w:Int, h:Int, bytes:Float, gpu:Bool}> = [];
-
-		for (key => g in Paths.currentTrackedAssets)
-		{
-			if (g == null || g.bitmap == null) continue;
-			texCount++;
-
-			var bd = g.bitmap;
-			var bytes:Float = bd.width * bd.height * 4;
-			// cacheOnGPU drops the CPU pixels (image is null), the texture stays on the GPU.
-			// count them apart so the saving is actually visible
-			var gpu:Bool = (bd.image == null);
-			if (gpu) texVram += bytes;
-			else texRam += bytes;
-
-			rows.push({name: shortName(key), w: bd.width, h: bd.height, bytes: bytes, gpu: gpu});
-		}
-
-		// biggest first: the one 4K sheet a mod forgot to shrink is what you're looking for
-		rows.sort(function(a, b) return (a.bytes < b.bytes) ? 1 : ((a.bytes > b.bytes) ? -1 : 0));
-
-		if (texCount > 0)
-		{
-			var buf = new StringBuf();
-			buf.add('textures $texCount   RAM ${FlxStringUtil.formatBytes(texRam)}   VRAM ${FlxStringUtil.formatBytes(texVram)}');
-			for (r in rows)
-				buf.add('\n${r.name}  ${r.w}x${r.h}  ${FlxStringUtil.formatBytes(r.bytes)}${r.gpu ? ' gpu' : ''}');
-			texBlock = buf.toString();
-		}
-
-		audioCount = Lambda.count(Paths.currentTrackedSounds);
-	}
-
-	// bf / dad / gf only; modchart characters live in their own groups
-	function collectChars():Void
-	{
-		charBlock = '';
-		charLines = [];
-		var ps = PlayState.instance;
-		if (ps == null) return;
-
-		var seen:Array<Dynamic> = [];
-		for (c in [ps.boyfriend, ps.dad, ps.gf])
-		{
-			if (c == null) continue;
-
-			var bytes:Float = 0;
-			if (c.graphic != null && c.graphic.bitmap != null && seen.indexOf(c.graphic) < 0)
-			{
-				seen.push(c.graphic);
-				bytes = c.graphic.bitmap.width * c.graphic.bitmap.height * 4;
-			}
-
-			var frames:Int = (c.animation != null) ? c.animation.numFrames : 0;
-			charLines.push('${c.curCharacter}  ${frames}f  ${FlxStringUtil.formatBytes(bytes)}');
-		}
-
-		if (charLines.length == 0) return;
-		var buf = new StringBuf();
-		buf.add('chars');
-		for (line in charLines) buf.add('\n' + line);
-		charBlock = buf.toString();
-	}
-
-	function collectScripts():Void
-	{
-		scriptBlock = '';
-		luaCount = 0;
-		hxCount = 0;
-		jsCount = 0;
-		scriptUs = 0;
-
-		var ps = PlayState.instance;
-		if (ps == null) return;
-
-		var hosts:Array<IScriptHost> = ps.allScripts();
-		var rows:Array<{name:String, bytes:Float, us:Float, calls:Int}> = [];
-
-		for (host in hosts)
-		{
-			if (host == null || host.isClosed()) continue;
-
-			var id:String = host.scriptId();
-			if (id == null) id = '?';
-			var lower:String = id.toLowerCase();
-
-			var bytes:Float = host.scriptBytes();
-			if (lower.endsWith('.js')) jsCount++;
-			else if (lower.endsWith('.hx')) hxCount++;
-			else luaCount++;
-
-			var us:Float = Perf.scriptUs(host);
-			scriptUs += us;
-			rows.push({name: shortName(id), bytes: bytes, us: us, calls: Perf.scriptCalls(host)});
-		}
-
-		rows.sort(function(a, b) return (a.us == b.us) ? Std.int(b.bytes - a.bytes) : (a.us < b.us ? 1 : -1));
-
-		var buf = new StringBuf();
-		buf.add('scripts   lua $luaCount · hx $hxCount · js $jsCount   ${fmtMs(scriptUs)}');
-		if (jsHeap > 0) buf.add('\njs heap ${FlxStringUtil.formatBytes(jsHeap)}');
-
-		// no cap: a slow script in the second half would stay unnoticed
-		for (i in 0...rows.length)
-		{
-			var r = rows[i];
-			// hx / js can't report per-script heap, show '-' instead of 0 B
-			var size:String = (r.bytes > 0) ? FlxStringUtil.formatBytes(r.bytes) : '-';
-			buf.add('\n${r.name}  ${size}  ${fmtMs(r.us)}  x${r.calls}');
-		}
-
-		scriptBlock = buf.toString();
-	}
-
-	// song state straight off PlayState: tells engine work from mod work
-	function collectGame():Void
-	{
-		gameBlock = '';
-		var ps = PlayState.instance;
-		if (ps == null) return;
-
-		var buf = new StringBuf();
-		var song:Dynamic = PlayState.SONG;
-		var songName:String = (song != null) ? Std.string(song.song) : '?';
-		buf.add('song   $songName   stage ${PlayState.curStage}');
-
-		var beats:Float = Conductor.songPosition / Conductor.crochet;
-		var steps:Float = Conductor.songPosition / Conductor.stepCrochet;
-		buf.add('\nbpm    ${CoolUtil.floorDecimal(Conductor.bpm, 2)}'
-			+ '   beat ${CoolUtil.floorDecimal(beats, 2)}'
-			+ '   step ${Std.int(steps)}');
-
-		var len:Float = 0;
-		var lenRaw:Dynamic = Reflect.getProperty(ps, 'songLength');
-		if (lenRaw != null) len = cast lenRaw;
-
-		buf.add('\npos    ${CoolUtil.floorDecimal(Conductor.songPosition / 1000, 2)}s'
-			+ (len > 0 ? ' / ${CoolUtil.floorDecimal(len / 1000, 2)}s' : '')
-			+ '   speed ${CoolUtil.floorDecimal(ps.songSpeed, 2)}');
-
-		var live:Int = (ps.notes != null) ? ps.notes.length : 0;
-		var waiting:Int = (ps.unspawnNotes != null) ? ps.unspawnNotes.length : 0;
-		var queued:Int = (ps.killNotes != null) ? ps.killNotes.length : 0;
-		buf.add('\nnotes  $live live   $waiting waiting   $queued queued');
-
-		buf.add('\ncombo  ${ps.combo}   score ${ps.songScore}'
-			+ '   acc ${CoolUtil.floorDecimal(ps.ratingPercent * 100, 2)}%'
-			+ (ps.cpuControlled ? '   BOT' : ''));
-
-		var m = FlxG.sound.music;
-		if (m != null)
-			buf.add('\naudio  ${CoolUtil.floorDecimal(m.volume, 2)}'
-				+ '   pitch ${CoolUtil.floorDecimal(m.pitch, 2)}'
-				+ '   ${m.playing ? 'playing' : 'stopped'}');
-
-		gameBlock = buf.toString();
-	}
-
-	static function shortName(path:String):String
-	{
-		var s:String = path.split('\\').join('/');
-		var cut:Int = s.lastIndexOf('/');
-		if (cut >= 0) s = s.substr(cut + 1);
-		if (s.length > 22) s = s.substr(0, 20) + '..';
-		return s;
-	}
-
-	static function fmtMs(us:Float):String
-	{
-		// a Lua callback is a few us, "0ms" would look like a dead probe
-		if (us <= 0) return '0us';
-		if (us < 1000) return '${Math.round(us)}us';
-
-		var ms:Float = us / 1000;
-		if (ms < 10) return '${Math.round(ms * 100) / 100}ms';
-		return '${Math.round(ms * 10) / 10}ms';
-	}
-
-	// where you are + song name, via Reflect so this stays tree-free
-	static function whereAmI():String
-	{
-		var state:Dynamic = FlxG.state;
-		if (state == null) return 'body/(no state)';
-
-		var cls:Null<String> = Type.getClassName(Type.getClass(state));
-		if (cls != null) cls = cls.split('.').pop();
-
-		var out:String = 'body/' + cls;
-
-		var song:Dynamic = Reflect.getProperty(state, 'SONG');
-		if (song != null)
-		{
-			var name:Dynamic = Reflect.getProperty(song, 'song');
-			if (name != null)
-			{
-				var s:String = Std.string(name);
-				if (s.length > 0) out += ' · ' + s;
-			}
-		}
-		return out;
 	}
 
 	inline function get_memoryMegas():Float

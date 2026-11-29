@@ -531,12 +531,16 @@ class FunkinLua implements IScriptHost {
 				if(uiContainer != null)
 				{
 					var uiMembers:Array<Dynamic> = memberArray(uiContainer);
-					if(uiMembers != null) return uiMembers.indexOf(target);
+					if(uiMembers != null)
+					{
+						var uiIndex:Int = indexOfNested(uiMembers, target);
+						if(uiIndex > -1) return uiIndex;
+					}
 				}
 
 				var groupOrArray:Dynamic = CustomSubstate.instance != null ? CustomSubstate.instance : LuaUtils.getTargetInstance();
 				var members:Array<Dynamic> = memberArray(groupOrArray);
-				return (members == null) ? -1 : members.indexOf(target);
+				return (members == null) ? -1 : indexOfNested(members, target);
 			}
 			luaTrace('getObjectOrder: Object $obj doesn\'t exist!', false, false, FlxColor.RED);
 			return -1;
@@ -576,8 +580,23 @@ class FunkinLua implements IScriptHost {
 					}
 
 					var groupOrArray:Dynamic = CustomSubstate.instance != null ? CustomSubstate.instance : LuaUtils.getTargetInstance();
-					groupOrArray.remove(target, true);
-					groupOrArray.insert(position, target);
+					var members:Array<Dynamic> = memberArray(groupOrArray);
+					if(members != null && members.indexOf(target) > -1)
+					{
+						groupOrArray.remove(target, true);
+						groupOrArray.insert(position, target);
+					}
+					else
+					{
+						// Nested object (timeBarBG lives inside the Bar group). Pulling it out to
+						// sort it here would tear the HUD apart, so sort it in its own group.
+						var parent:Dynamic = findParentGroup(members, target);
+						if(parent != null)
+						{
+							parent.remove(target, true);
+							parent.insert(position, target);
+						}
+					}
 				}
 				stageDbg('order ' + obj + ' -> ' + position);
 				return;
@@ -1693,11 +1712,14 @@ class FunkinLua implements IScriptHost {
 			if(rawCode != null)
 				result = LuaL.dostring(lua, rawCode);
 			else if(!isString)
-				result = LuaL.dofile(lua, scriptName);
+				result = loadScriptFile(lua, scriptName);
 			else
 				result = LuaL.dostring(lua, scriptName);
 
 			var resultStr:String = Lua.tostring(lua, result);
+			// the error text is pushed on top; reading it by the status number only lines up
+			// for some of them (pcall vs loader), so fall back to the stack top
+			if(result != 0 && resultStr == null) resultStr = Lua.tostring(lua, -1);
 			if(resultStr != null && result != 0) {
 				// This used to be window.alert on Windows: one syntax error popped a modal dialog and
 				// froze the game. Now it logs and shows red text: still visible, no blocking.
@@ -1720,6 +1742,33 @@ class FunkinLua implements IScriptHost {
 		LuaUtils.logScriptSource(rawCode != null ? 'js->lua' : 'lua', scriptName, modFolder);
 
 		call('onCreate', []);
+	}
+
+	//luaL_dofile opens the file with fopen, which on Windows goes through the ANSI code page:
+	//any script whose name isn't plain ASCII fails with EILSEQ ("Illegal byte sequence") before
+	//a single line is parsed. hxcpp reads files with the wide-char API, so for those pull the
+	//text here and load it as a buffer, keeping the real path as the chunk name.
+	static function loadScriptFile(l:State, path:String):Int
+	{
+		var ascii:Bool = true;
+		for(i in 0...path.length)
+			if(path.charCodeAt(i) > 0x7F) { ascii = false; break; }
+
+		// stock loader for the normal case: it hands lua the raw bytes, which matters for
+		// scripts saved in a non-UTF8 codepage
+		if(ascii) return LuaL.dofile(l, path);
+
+		var code:String = sys.io.File.getContent(path);
+		if(code.length > 0 && code.charCodeAt(0) == 0xFEFF)
+			code = code.substr(1);
+
+		var size:Int = code.length;
+		try { size = haxe.io.Bytes.ofString(code).length; } catch(e:Dynamic) {}
+
+		// '@' makes lua report the chunk as a file, same as luaL_dofile does
+		var status:Int = LuaL.loadbuffer(l, code, size, '@' + path);
+		if(status != Lua.LUA_OK) return status;
+		return Lua.pcall(l, 0, Lua.LUA_MULTRET, 0);
 	}
 
 	//main
@@ -1905,6 +1954,36 @@ class FunkinLua implements IScriptHost {
 		if(Std.isOfType(container, flixel.group.FlxGroup))
 			return cast (cast container : flixel.group.FlxGroup).members;
 		if(Std.isOfType(container, Array)) return cast container;
+		return null;
+	}
+
+	// A script object can sit inside a group instead of directly on the state: timeBarBG is
+	// Bar.bg, healthBarBG too, icons live in their own groups. Up to 0.6.3 those were flat,
+	// so report the index of the member that holds the object rather than -1.
+	public static function indexOfNested(members:Array<Dynamic>, target:Dynamic):Int
+	{
+		if(members == null || target == null) return -1;
+
+		var idx:Int = members.indexOf(target);
+		if(idx > -1) return idx;
+
+		for(i in 0...members.length)
+		{
+			var inner:Array<Dynamic> = memberArray(members[i]);
+			if(inner != null && inner.indexOf(target) > -1) return i;
+		}
+		return -1;
+	}
+
+	public static function findParentGroup(members:Array<Dynamic>, target:Dynamic):Dynamic
+	{
+		if(members == null || target == null) return null;
+
+		for(member in members)
+		{
+			var inner:Array<Dynamic> = memberArray(member);
+			if(inner != null && inner.indexOf(target) > -1) return member;
+		}
 		return null;
 	}
 

@@ -172,9 +172,18 @@ class LoadingState extends MusicBeatState
 		#end
 
 		// mods with their own LoadingScreen.hx took over above, they get the plain screen.
-		// The FPS overlay also lives in this corner, so drop below it when it's showing
+		// The FPS overlay can be dragged into this corner too, so drop below it when it's there
 		var fpsShown:Bool = body.Main.fpsVar != null && body.Main.fpsVar.visible;
-		detailText = new FlxText(8, fpsShown ? 78 : 4, FlxG.width - 16, '', 14);
+		var detailY:Float = 4;
+		if (fpsShown)
+		{
+			var f:debug.FPSCounter = body.Main.fpsVar;
+			var fh:Float = (f.contentH > 0) ? f.contentH : 40;
+			// only when it actually sits on top of the text, not when it's parked elsewhere
+			if (f.posY < 100 && f.posX < FlxG.width * 0.5)
+				detailY = f.posY + fh + 6;
+		}
+		detailText = new FlxText(8, detailY, FlxG.width - 16, '', 14);
 		detailText.setFormat(Paths.font("vcr.ttf"), 14, FlxColor.WHITE, LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
 		detailText.borderSize = 1.6;
 		detailText.scrollFactor.set();

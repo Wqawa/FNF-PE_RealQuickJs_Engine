@@ -1,5 +1,6 @@
 package body;
 
+import backend.VolumeControl;
 import debug.FPSCounter;
 
 import flixel.graphics.FlxGraphic;
@@ -146,6 +147,10 @@ class Main extends Sprite
 		#if LUA_ALLOWED Lua.set_callbacks_function(cpp.Callable.fromStaticFunction(psychlua.CallbackHandler.call)); #end
 		Controls.instance = new Controls();
 		ClientPrefs.loadDefaultKeys();
+		VolumeControl.init();
+		psychlua.ScriptBudget.init();
+
+
 		#if ACHIEVEMENTS_ALLOWED Achievements.load(); #end
 
 		flixel.FlxG.signals.postUpdate.add(function() {
@@ -157,7 +162,8 @@ class Main extends Sprite
 
 		#if !mobile
 		fpsVar = new FPSCounter(10, 3, 0xFFFFFF);
-		// the counters live in their own boxes, under the text field that only holds x/y
+		// the counters live in their own plates, under the text field that only holds x/y.
+		// position and scale come from the prefs on the first refresh
 		addChild(fpsVar.panel);
 		addChild(fpsVar);
 		Lib.current.stage.align = "tl";

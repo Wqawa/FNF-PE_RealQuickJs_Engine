@@ -22,6 +22,15 @@ class GameplaySettingsSubState extends BaseOptionsMenu
 		option.subMenu = 'delayCombo';
 		addOption(option);
 
+		#if !mobile
+		option = new Option('FPS Counter Position',
+			'Drag the FPS counter where you want it.',
+			'',
+			SUBMENU);
+		option.subMenu = 'fpsPosition';
+		addOption(option);
+		#end
+
 		option = new Option('Visuals',
 			'Background, camera and effects settings.',
 			'',

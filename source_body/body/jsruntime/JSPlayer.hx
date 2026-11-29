@@ -136,7 +136,11 @@ class JSPlayer
 	{
 		if (!active || host == null || host.closed || !QuickJSHandler.isReady(host.handle)) return null;
 
+		// same budget as the Lua / HScript side
+		if (!psychlua.ScriptBudget.allow(host.scriptId())) return null;
+
 		// here, not JSScriptHost.emit: forward() comes in directly too
+		var b0:Float = psychlua.ScriptBudget.begin(host.scriptId());
 		var t0:Float = debug.Perf.begin();
 
 		var n:Int = (args == null) ? 0 : args.length;
@@ -167,6 +171,7 @@ class JSPlayer
 		var ret:String = QuickJSHandler.lastReturn();
 		var out:Dynamic = (ret == null || ret.length == 0) ? null : QuickJSHandler.coerce(ret);
 		debug.Perf.end(host, t0);
+		psychlua.ScriptBudget.end(host.scriptId(), b0);
 		return out;
 	}
 

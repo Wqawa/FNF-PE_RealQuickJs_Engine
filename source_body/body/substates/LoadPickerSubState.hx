@@ -1,6 +1,7 @@
 package substates;
 
 import backend.LoadSkip;
+import psychlua.ScriptBudget;
 import flixel.math.FlxMath;
 import flixel.text.FlxText;
 
@@ -13,6 +14,8 @@ class LoadPickerSubState extends MusicBeatSubstate
 	static inline var TOP:Float = 118;
 	static inline var LEFT_X:Float = 40;
 	static inline var RIGHT_X:Float = 700;
+	static inline var TIME_X:Float = 520; // per script budget, left column
+	static inline var CALLS_X:Float = 618;
 	static inline var FONT_SIZE:Int = 18;
 	static inline var MAX_PREVIEW:Int = 10;
 
@@ -25,6 +28,8 @@ class LoadPickerSubState extends MusicBeatSubstate
 	var rightRows:Array<{cat:String, label:String, isCat:Bool, skipIndex:Int}> = [];
 
 	var scriptTexts:Array<FlxText> = [];
+	var scriptCaps:Array<FlxText> = [];
+	var scriptCalls:Array<FlxText> = [];
 	var rightTexts:Array<FlxText> = [];
 
 	var scriptSkip:Array<Bool> = [];
@@ -38,6 +43,7 @@ class LoadPickerSubState extends MusicBeatSubstate
 
 	var timeLeft:Float = TIMEOUT;
 	var timerText:FlxText;
+	var hintText:FlxText;
 	var started:Bool = false;
 	var font:String = null;
 
@@ -69,13 +75,21 @@ class LoadPickerSubState extends MusicBeatSubstate
 		for (c in LoadSkip.CATS) cats.push(c);
 
 		makeText(LEFT_X, TOP - 34, 20, 'Scripts   (' + scripts.length + ')');
+		var tHead = makeText(TIME_X, TOP - 34, 20, 'Time/frame');
+		tHead.color = 0xFF8888FF;
+		var cHead = makeText(CALLS_X, TOP - 34, 20, 'Calls/frame');
+		cHead.color = 0xFF8888FF;
 		makeText(RIGHT_X, TOP - 34, 20, 'Images');
 
 		viewRows = Std.int((FlxG.height - TOP - 130) / ROW_H);
 		if (viewRows < 4) viewRows = 4;
 
 		for (i in 0...viewRows)
+		{
 			scriptTexts.push(makeText(LEFT_X, TOP + i * ROW_H, FONT_SIZE, ''));
+			scriptCaps.push(makeText(TIME_X, TOP + i * ROW_H, 16, ''));
+			scriptCalls.push(makeText(CALLS_X, TOP + i * ROW_H, 16, ''));
+		}
 
 		// cats + up to MAX_PREVIEW preview lines
 		for (i in 0...(cats.length + MAX_PREVIEW + 1))
@@ -90,15 +104,18 @@ class LoadPickerSubState extends MusicBeatSubstate
 			empty.color = 0x888888;
 		}
 
-		var hint = makeText(LEFT_X, FlxG.height - 88, FONT_SIZE,
+		hintText = makeText(LEFT_X, FlxG.height - 76, FONT_SIZE,
 			'UP/DOWN select    LEFT/RIGHT column    SPACE tick = skip    TAB expand    ENTER start    ESC back');
-		hint.color = 0xAAAAAA;
+		var hint3 = makeText(LEFT_X, FlxG.height - 100, 16,
+			'SHIFT + LEFT/RIGHT = time cap (100us steps)    CTRL + LEFT/RIGHT = call cap (1 step)');
+		hint3.color = 0xFF8888FF;
+		hintText.color = 0xAAAAAA;
 
-		var hint2 = makeText(LEFT_X, FlxG.height - 60, FONT_SIZE,
+		var hint2 = makeText(LEFT_X, FlxG.height - 50, FONT_SIZE,
 			'nothing ticked loads everything. ticked rows turn red and are not loaded.');
 		hint2.color = 0x777777;
 
-		timerText = makeText(LEFT_X, FlxG.height - 120, 20, '');
+		timerText = makeText(LEFT_X, FlxG.height - 126, 20, '');
 		timerText.color = 0xFFFFFF66;
 
 		rebuildRight();
@@ -137,38 +154,69 @@ class LoadPickerSubState extends MusicBeatSubstate
 		}
 
 		timerText.text = 'starting in ' + FlxMath.roundDecimal(timeLeft, 1) + 's without input';
+		hintText.text = 'UP/DOWN select    LEFT/RIGHT column    SPACE tick = skip    TAB expand    ENTER start    ESC back\n'
+			+ 'SHIFT + arrows = time cap (100us)    CTRL + arrows = call cap (1)';
+
+		// with SHIFT or CTRL held the arrows belong to the budget of the highlighted script,
+		// never to the column switch / list navigation
+		var shiftHeld:Bool = FlxG.keys.pressed.SHIFT;
+		var ctrlHeld:Bool = FlxG.keys.pressed.CONTROL;
+		var budgetMode:Bool = (col == 0) && (shiftHeld || ctrlHeld) && scripts.length > 0;
 
 		var listLen:Int = (col == 0) ? scripts.length : rightRows.length;
 		if (listLen > 0)
 		{
-			if (controls.UI_UP_P)
+			if (budgetMode)
 			{
-				sel = (sel - 1 + listLen) % listLen;
-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+				// SHIFT trims the time cap, CTRL the call cap; any arrow counts as -/+
+				var more:Bool = controls.UI_UP_P || controls.UI_RIGHT_P;
+				var less:Bool = controls.UI_DOWN_P || controls.UI_LEFT_P;
+
+				if (ctrlHeld)
+				{
+					if (more) adjustBudget(0, true, 1);
+					if (less) adjustBudget(0, true, -1);
+				}
+				else
+				{
+					if (more) adjustBudget(1);
+					if (less) adjustBudget(-1);
+				}
+
 				timeLeft = TIMEOUT;
 			}
-			if (controls.UI_DOWN_P)
+			else
 			{
-				sel = (sel + 1) % listLen;
-				FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
-				timeLeft = TIMEOUT;
+				if (controls.UI_UP_P)
+				{
+					sel = (sel - 1 + listLen) % listLen;
+					FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+					timeLeft = TIMEOUT;
+				}
+				if (controls.UI_DOWN_P)
+				{
+					sel = (sel + 1) % listLen;
+					FlxG.sound.play(Paths.sound('scrollMenu'), 0.4);
+					timeLeft = TIMEOUT;
+				}
+				if (controls.UI_LEFT_P && scripts.length > 0)
+				{
+					col = 0;
+					sel = 0;
+					scroll = 0; // the script row 0 must be on screen after coming back
+					timeLeft = TIMEOUT;
+				}
+				if (controls.UI_RIGHT_P)
+				{
+					col = 1;
+					sel = 0;
+					scroll = 0;
+					timeLeft = TIMEOUT;
+				}
 			}
-			if (controls.UI_LEFT_P && scripts.length > 0)
-			{
-				col = 0;
-				sel = 0;
-				scroll = 0; // the script row 0 must be on screen after coming back
-				timeLeft = TIMEOUT;
-			}
-			if (controls.UI_RIGHT_P)
-			{
-				col = 1;
-				sel = 0;
-				scroll = 0;
-				timeLeft = TIMEOUT;
-			}
+
 			// SPACE only: ACCEPT also covers ENTER, which would tick a row on the way out
-			if (FlxG.keys.justPressed.SPACE)
+			if (FlxG.keys.justPressed.SPACE && !budgetMode)
 			{
 				toggle(sel);
 				timeLeft = TIMEOUT;
@@ -224,6 +272,36 @@ class LoadPickerSubState extends MusicBeatSubstate
 		}
 
 		refresh();
+	}
+
+	// time cap and call cap for the highlighted script, saved straight away
+	// us mode: dir = -1/+1 time. calls mode: callsStep != 0
+	function adjustBudget(dir:Int, callsMode:Bool = false, callsStep:Int = 0):Void
+	{
+		if (sel < 0 || sel >= scripts.length) return;
+
+		var name:String = scripts[sel].label;
+		var lim = ScriptBudget.getLimit(name);
+		var us:Float = (lim != null) ? lim.us : 1000;
+		var calls:Int = (lim != null) ? lim.calls : 6;
+
+		if (callsMode)
+		{
+			calls += callsStep;
+			if (calls < 1) calls = 1;
+			if (calls > 200) calls = 200;
+		}
+		else
+		{
+			us += dir * 100;
+			if (us < 0) us = 0;
+			if (us > 20000) us = 20000;
+			// 0 means "no time limit", not "off"; calls still bound it
+			if (us == 0 && calls <= 0) calls = 6;
+		}
+
+		ScriptBudget.setLimit(name, us, calls);
+		FlxG.sound.play(Paths.sound('scrollMenu'), 0.25);
 	}
 
 	function rebuildRight():Void
@@ -287,6 +365,8 @@ class LoadPickerSubState extends MusicBeatSubstate
 			if (idx >= scripts.length)
 			{
 				t.visible = false;
+				if (scriptCaps[i] != null) scriptCaps[i].visible = false;
+				if (scriptCalls[i] != null) scriptCalls[i].visible = false;
 				continue;
 			}
 
@@ -295,6 +375,20 @@ class LoadPickerSubState extends MusicBeatSubstate
 			t.text = (scriptSkip[idx] ? '[X] ' : '[ ] ') + e.label + '   ' + e.group;
 			if (col == 0 && idx == sel) t.color = 0xFFFFAA00;
 			else t.color = scriptSkip[idx] ? 0xFFFF5555 : 0xFFFFFFFF;
+
+			var lim = ScriptBudget.getLimit(e.label);
+			var editing:Bool = (col == 0 && idx == sel);
+
+			var cap = scriptCaps[i];
+			cap.visible = true;
+			cap.text = (lim == null) ? '-' : '${Std.int(lim.us)}us';
+			cap.color = editing ? 0xFFFFCC66 : ((lim == null) ? 0xFF5E5E5E : 0xFF8888FF);
+
+
+			var callsT = scriptCalls[i];
+			callsT.visible = true;
+			callsT.text = (lim == null) ? '-' : '${lim.calls}';
+			callsT.color = editing ? 0xFFFFCC66 : ((lim == null) ? 0xFF5E5E5E : 0xFF8888FF);
 		}
 
 		for (i in 0...rightTexts.length)

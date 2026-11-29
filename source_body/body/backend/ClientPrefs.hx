@@ -13,6 +13,15 @@ import states.TitleState;
 	public var middleScroll:Bool = false;
 	public var opponentStrums:Bool = true;
 	public var showFPS:Bool = true;
+	// flat list of fps overlay offsets, two ints per page, in game units (1280x720 space),
+	// see options.FpsPositionState
+	public var fpsPos:Array<Int> = [10, 6];
+	// fps overlay pages, "layout:sections" each, see debug.FPSCounter.DEFAULT_PAGES
+	public var fpsPages:Array<String> = [];
+	// fade/slide the FPS overlay when F3 changes page
+	public var fpsAnim:Bool = true;
+	// per script budget, "name|us|calls" each, see psychlua.ScriptBudget
+	public var luaLimits:Array<String> = [];
 	public var flashing:Bool = true;
 	public var autoPause:Bool = true;
 	public var antialiasing:Bool = true;
@@ -398,6 +407,8 @@ class ClientPrefs {
 		if(Main.fpsVar != null)
 			Main.fpsVar.visible = data.showFPS;
 
+		psychlua.ScriptBudget.reload();
+
 		#if (!html5 && !switch)
 		FlxG.autoPause = ClientPrefs.data.autoPause;
 
@@ -464,9 +475,11 @@ class ClientPrefs {
 	}
 	public static function toggleVolumeKeys(?turnOn:Bool = true)
 	{
-		final emptyArray = [];
-		FlxG.sound.muteKeys = turnOn ? TitleState.muteKeys : emptyArray;
-		FlxG.sound.volumeDownKeys = turnOn ? TitleState.volumeDownKeys : emptyArray;
-		FlxG.sound.volumeUpKeys = turnOn ? TitleState.volumeUpKeys : emptyArray;
+		FlxG.sound.muteKeys = turnOn ? TitleState.muteKeys : [];
+		// flixel's own +/- handler is hardcoded to 0.1 a press; keep it off and let
+		// VolumeControl do it in 0.01 steps. The binds above are still the source.
+		FlxG.sound.volumeDownKeys = [];
+		FlxG.sound.volumeUpKeys = [];
+		VolumeControl.enabled = turnOn;
 	}
 }
