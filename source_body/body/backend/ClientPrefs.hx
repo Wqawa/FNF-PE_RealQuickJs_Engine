@@ -35,6 +35,10 @@ import states.TitleState;
 	public var lowQuality:Bool = false;
 	public var shaders:Bool = true;
 	public var cacheOnGPU:Bool = #if !switch false #else true #end; // GPU Caching made by Raltyro
+	// shrink textures on load, see backend.TextureCompression. 1 = off
+	public var imageCompressionRatio:Float = 1;
+	// only images whose longest side is at least this many px get shrunk
+	public var minImageCompressionSize:Int = 0;
 	// drop the last song's art on entry; currentTrackedAssets only grows otherwise
 	public var clearOldAssets:Bool = true;
 	// Old single framerate. Kept so saves and mods from before the split still mean

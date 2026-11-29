@@ -312,6 +312,13 @@
 	     安卓只引导 body（source/Main.hx），这棵整树不编，否则老代码的平台问题会一堆。 -->
 	<haxeflag name="--macro" value="include('vanilla', true, ['vanilla.unused'])" />
 
+	<!-- 贴图压缩：把 flixel/openfl 的那几处绘制代码在编译期改掉，库文件本身不动。
+	     逻辑在 backend.TextureCompression 和 backend.macros.TextureCompressionMacro。 -->
+	<haxeflag name="--macro" value="addMetadata('@:build(backend.macros.TextureCompressionMacro.buildBitmapData())', 'openfl.display.BitmapData')" />
+	<haxeflag name="--macro" value="addMetadata('@:build(backend.macros.TextureCompressionMacro.buildGraphic())', 'flixel.graphics.FlxGraphic')" />
+	<haxeflag name="--macro" value="addMetadata('@:build(backend.macros.TextureCompressionMacro.buildFrame())', 'flixel.graphics.frames.FlxFrame')" />
+	<haxeflag name="--macro" value="addMetadata('@:build(backend.macros.TextureCompressionMacro.buildQuads())', 'flixel.graphics.tile.FlxDrawQuadsItem')" />
+
 	<haxedef name="hscriptPos" if="HSCRIPT_ALLOWED" />
 
 	<!-- _________________________________ Custom _______________________________ -->

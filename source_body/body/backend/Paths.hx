@@ -365,9 +365,11 @@ class Paths
 
 	public static function cacheBitmap(key:String, ?parentFolder:String = null, ?bitmap:BitmapData, ?allowGPU:Bool = true):FlxGraphic
 	{
+		var source:String = null;
 		if (bitmap == null)
 		{
 			var file:String = getPath(key, IMAGE, parentFolder, true);
+			source = file;
 			#if MODS_ALLOWED
 			if (FileSystem.exists(file))
 				bitmap = BitmapData.fromFile(file);
@@ -379,6 +381,10 @@ class Paths
 				trace('Bitmap not found: $file | key: $key');
 				return null;
 			}
+
+			// 只改这一处：图是我们自己刚解的，缩完把原尺寸那份丢掉。
+			// 降采样必须在 cacheOnGPU 之前，那之后 image 已经被清空了。
+			bitmap = TextureCompression.shrink(bitmap, source, true);
 		}
 
 		if (allowGPU && ClientPrefs.data.cacheOnGPU && bitmap.image != null)
@@ -399,6 +405,8 @@ class Paths
 		var graph:FlxGraphic = FlxGraphic.fromBitmapData(bitmap, false, key);
 		graph.persist = true;
 		graph.destroyOnNoUse = false;
+
+		TextureCompression.track(graph, source);
 
 		currentTrackedAssets.set(key, graph);
 		localTrackedAssets.push(key);

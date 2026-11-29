@@ -1,5 +1,6 @@
 package body;
 
+import backend.TextureCompression;
 import backend.VolumeControl;
 import debug.FPSCounter;
 
@@ -149,6 +150,7 @@ class Main extends Sprite
 		ClientPrefs.loadDefaultKeys();
 		VolumeControl.init();
 		psychlua.ScriptBudget.init();
+		TextureCompression.init();
 
 
 		#if ACHIEVEMENTS_ALLOWED Achievements.load(); #end

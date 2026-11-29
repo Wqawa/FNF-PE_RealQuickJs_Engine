@@ -1,6 +1,7 @@
 package options;
 
 import body.Main;
+import backend.TextureCompression;
 import objects.Note;
 import objects.StrumNote;
 import objects.NoteSplash;
@@ -122,6 +123,31 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 		option.decimals = 1;
 		addOption(option);
 		
+		#if !mobile
+		var option:Option = new Option('Texture Threshold',
+			'Images with a shorter longest side than this keep their full size.',
+			'minImageCompressionSize',
+			INT);
+		option.minValue = 0;
+		option.maxValue = 8192;
+		option.changeValue = 64;
+		option.scrollSpeed = 512;
+		addOption(option);
+		option.onChange = onChangeTextureCompression;
+
+		option = new Option('Texture Quality',
+			'Loads images at this percentage of their size. Lower means less VRAM.',
+			'imageCompressionRatio',
+			PERCENT);
+		option.minValue = 0.1;
+		option.maxValue = 1;
+		option.changeValue = 0.05;
+		option.scrollSpeed = 0.6;
+		option.decimals = 2;
+		addOption(option);
+		option.onChange = onChangeTextureCompression;
+		#end
+
 		#if !mobile
 		var option:Option = new Option('FPS Counter',
 			'If unchecked, hides FPS Counter.',
@@ -299,6 +325,11 @@ class VisualsSettingsSubState extends BaseOptionsMenu
 	{
 		if(Main.fpsVar != null)
 			Main.fpsVar.visible = ClientPrefs.data.showFPS;
+	}
+
+	function onChangeTextureCompression()
+	{
+		TextureCompression.apply();
 	}
 	#end
 }
