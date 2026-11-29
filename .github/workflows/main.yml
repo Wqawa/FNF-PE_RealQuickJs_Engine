@@ -34,7 +34,17 @@ jobs:
           TAG: ${{ steps.tag.outputs.tag }}
           SHA: ${{ github.sha }}
         run: |
-          gh release create "$TAG" --title "$TAG" --notes "Manual build from $SHA" || true
+          # 这个 job 没有 checkout，gh 找不到 git 仓库；直接走 API。
+          API="https://api.github.com/repos/$GITHUB_REPOSITORY"
+          if ! curl -fsS "$API/releases/tags/$TAG" \
+            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            >/dev/null 2>&1; then
+            curl -fsS -X POST "$API/releases" \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              -H "Content-Type: application/json" \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\",\"body\":\"Manual build from $SHA\"}" \
+              >/dev/null
+          fi
 
   build:
     needs: prepare
