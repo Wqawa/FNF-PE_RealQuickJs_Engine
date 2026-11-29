@@ -12,6 +12,8 @@
 #    bash manage.sh --en 2          直接跑 2 号功能（CI / 快捷方式）
 #    bash manage.sh --zh build debug    带参数跳过二级询问
 #    bash manage.sh --zh release    名字别名也行（编号重排也不受影响）
+#    bash manage.sh --zh linux release   编 Linux（CI 里也用这个）
+#    PE_PLATFORM=mac bash manage.sh --zh release   macOS 产物在 export/release/macos
 #
 #  Windows 双击 manage.bat；它只负责找到 bash 然后转给这里（batch 干不了
 #  HAHA/awk/硬链接这些活）。
@@ -32,6 +34,8 @@ FNF-PE RealQuickJS 工具箱
   bash manage.sh --zh 2          直接跑功能 2
   bash manage.sh --zh release    名字别名（编号变了也不失效）
   bash manage.sh --zh build debug    带参数跳过二级询问
+  bash manage.sh --zh linux release  编 Linux（windows / linux / mac 三个目标）
+  PE_PLATFORM=mac bash manage.sh --zh release  macOS 走这个
   bash manage.sh --zh audit 1    审计选基准：1=0.6.3 / 2=0.7.3 / 直接给路径
 EOF
 }
@@ -41,6 +45,28 @@ MODE="${PE_BUILD:-release}"
 L=""
 ACTION=""
 EXTRA=()
+
+# 三端共用一个脚本。PLATFORM 是内部名，LIME_TARGET 给 lime，PLATFORM_DIR 是 export 下的目录。
+# mac 的 lime 目标是 mac，但输出目录叫 macos，别把两者搞混。
+QJS_SRC="$ROOT/third_party/quickjs-ng"
+set_qjs_lib() {
+	if [ "$PLATFORM" = windows ]; then
+		QJS_LIB="$QJS_SRC/build/quickjs-ng.lib"
+	else
+		QJS_LIB="$QJS_SRC/build/libquickjs-ng.a"
+	fi
+}
+set_platform() {
+	case "${1:-windows}" in
+		windows|win) PLATFORM=windows; LIME_TARGET=windows; PLATFORM_DIR=windows ;;
+		linux)       PLATFORM=linux;   LIME_TARGET=linux;   PLATFORM_DIR=linux ;;
+		mac|macos|osx|darwin) PLATFORM=mac; LIME_TARGET=mac; PLATFORM_DIR=macos ;;
+		*) printf '  未知平台：%s（用 windows / linux / mac）\n' "$1"; return 2 ;;
+	esac
+	set_qjs_lib
+	return 0
+}
+set_platform "${PE_PLATFORM:-windows}" || exit 2
 
 for arg in "$@"; do
 	case "$arg" in
@@ -78,7 +104,7 @@ BAD=0
 # ---------------------------------------------------------------- 依赖清单
 # 版本只在这里维护一份。写 git 的不校验版本号。
 LIBS="
-haxe 4.3.2
+haxe 4.3.7
 hxcpp 4.3.2
 openfl 9.3.3
 lime 8.1.2
@@ -243,7 +269,10 @@ pick_msvc() {
 			# _Codecvt_do_length / _Mbstatet 一堆 C2893/C2079，只能退到 14.3x 及以下。
 			# 同一个安装下可能并存多个版本，倒序遍历，挑第一个能用的。
 			for ver in $(ls -1 "$base/VC/Tools/MSVC" 2>/dev/null | sort -Vr); do
-				if [ "$(printf '%s' "$ver" | cut -d. -f2)" -lt 40 ] 2>/dev/null; then
+				# 本机默认只认 14.3x：14.4x 的 xlocale 跟 hxcpp 4.3.2 有 C2893。
+				# CI 的 windows runner 只有 14.4x，用 PE_ALLOW_MSVC_NEW=1 放开。
+				if [ "$(printf '%s' "$ver" | cut -d. -f2)" -lt 40 ] 2>/dev/null \
+					|| [ "${PE_ALLOW_MSVC_NEW:-0}" = 1 ]; then
 					printf '%s' "$base/VC/Tools/MSVC/$ver"; return
 				fi
 			done
@@ -328,14 +357,23 @@ cmd_env() {
 			fi
 		fi
 	fi
-	setup_msvc || true
-	head_ "其它"
-	if command -v rc.exe >/dev/null 2>&1; then
-		ok "rc.exe"
-	elif [ -n "${SDK_BASE:-}" ] && [ -n "${SDK_VER:-}" ] && [ -f "$SDK_BASE/bin/$SDK_VER/x64/rc.exe" ]; then
-		ok "rc.exe"
+	if [ "$PLATFORM" = windows ]; then
+		setup_msvc || true
+		head_ "其它"
+		if command -v rc.exe >/dev/null 2>&1; then
+			ok "rc.exe"
+		elif [ -n "${SDK_BASE:-}" ] && [ -n "${SDK_VER:-}" ] && [ -f "$SDK_BASE/bin/$SDK_VER/x64/rc.exe" ]; then
+			ok "rc.exe"
+		else
+			warn "rc.exe 不在 PATH（lime 8.3+ 编资源要用）"
+		fi
 	else
-		warn "rc.exe 不在 PATH（lime 8.3+ 编资源要用）"
+		head_ "其它"
+		if command -v cc >/dev/null 2>&1 && command -v ar >/dev/null 2>&1; then
+			ok "cc / ar（QuickJS 静态库）"
+		else
+			bad "缺 cc 或 ar —— QuickJS 静态库编不出来"
+		fi
 	fi
 	command -v python >/dev/null 2>&1 && ok "python" || warn "没有 python（只影响审计功能）"
 	# JS 运行时：源码随仓库来，静态库编译时自动生成
@@ -358,28 +396,30 @@ cmd_build() {
 	local clean="${1:-0}" args
 	setup_toolchain || return 1
 	check_libs || { say "依赖不齐，先跑 1 号环境体检（会自动补库）" "dependencies missing, run item 1 (auto-repairs libs)"; return 1; }
-	setup_msvc || return 1
+	if [ "$PLATFORM" = windows ]; then
+		setup_msvc || return 1
+		# 跑着的 exe 占着 obj 文件，Windows 上必须先关
+		if tasklist //FI "IMAGENAME eq realQuickJSEngine.exe" 2>/dev/null | grep -qi realquickjsengine; then
+			say "  游戏在跑，先关掉" "  game is running, closing it"
+			taskkill //F //IM realQuickJSEngine.exe >/dev/null 2>&1
+			sleep 1
+		fi
+	fi
 
 	# QuickJS.hx 的 libpath / #include 都是相对 hxcpp 构建目录的，仓库搬到哪都不用改。
 	# （以前这里用 sed 把绝对路径对齐到当前根目录，2026-11-17 改成相对路径后不再需要。）
-
-	if tasklist //FI "IMAGENAME eq realQuickJSEngine.exe" 2>/dev/null | grep -qi realquickjsengine; then
-		say "  游戏在跑，先关掉" "  game is running, closing it"
-		taskkill //F //IM realQuickJSEngine.exe >/dev/null 2>&1
-		sleep 1
-	fi
 	# 引擎要链接 QuickJS-NG（JS 运行时）。源码在仓库里，静态库在本机编；
 	# 缺了或比源码旧就先编，编不出来就别往下走（否则链接阶段才炸，报错更难认）。
 	ensure_quickjs || return 1
 
 	if [ "$clean" = 1 ]; then
 		say "  清 obj/src" "  wiping obj/src"
-		rm -rf "export/$MODE/windows/obj" "export/$MODE/windows/src" 2>/dev/null
+		rm -rf "export/$MODE/$PLATFORM_DIR/obj" "export/$MODE/$PLATFORM_DIR/src" 2>/dev/null
 	fi
 
 	mkdir -p .cache/hxcpp 2>/dev/null && export HXCPP_COMPILE_CACHE="$ROOT/.cache/hxcpp"
 
-	args=(build windows -nocolor)
+	args=(build "$LIME_TARGET" -nocolor)
 	[ "$MODE" = debug ] && args+=(-debug)
 	# hxcpp 默认按核心数并发（这台 8 个）。多个 cl.exe 同时发现预编译头还没生成时会互相
 	# 死等，表现是 haxe 退出、cl 挂着 CPU 0.01s 十几分钟不动（2026-11 撞了 4 次）。
@@ -404,7 +444,13 @@ copy_tree() {
 	local src="$1" dst="$2" label="$3" before after
 	mkdir -p "$dst" || { bad "$label：建不出目录"; return; }
 	before=$(find "$dst" -type f 2>/dev/null | wc -l)
-	if ! (cd "$src" && find . -type f ! -name "$AUDIO_SKIP" -exec cp -l --parents -n -t "$dst" {} + 2>/dev/null); then
+	if [ "$PLATFORM" = mac ]; then
+		# BSD cp 没有 --parents / -t，macOS 自带的 rsync 干这事
+		if ! rsync -a --exclude="$AUDIO_SKIP" "$src/" "$dst/" 2>/dev/null; then
+			bad "$label：rsync 拷贝失败"
+			return
+		fi
+	elif ! (cd "$src" && find . -type f ! -name "$AUDIO_SKIP" -exec cp -l --parents -n -t "$dst" {} + 2>/dev/null); then
 		(cd "$src" && find . -type f ! -name "$AUDIO_SKIP" -exec cp --parents -n -t "$dst" {} + 2>/dev/null)
 	fi
 	after=$(find "$dst" -type f 2>/dev/null | wc -l)
@@ -414,7 +460,7 @@ copy_tree() {
 file_list() { [ -d "$1" ] || return 0; (cd "$1" && find . -type f "${@:2}" | sed 's|^\./||' | LC_ALL=C sort); }
 
 cmd_assets() {
-	local check="${1:-0}" BIN="$ROOT/export/$MODE/windows/bin" TMP="$ROOT/.cache/manage"
+	local check="${1:-0}" BIN="$ROOT/export/$MODE/$PLATFORM_DIR/bin" TMP="$ROOT/.cache/manage"
 	mkdir -p "$TMP"
 	BAD=0
 
@@ -645,8 +691,6 @@ EOF
 	return 0
 }
 
-QJS_SRC="$ROOT/third_party/quickjs-ng"
-QJS_LIB="$QJS_SRC/build/quickjs-ng.lib"
 QJS_SOURCES="quickjs.c libregexp.c libunicode.c dtoa.c"
 
 quickjs_stale() {
@@ -674,34 +718,54 @@ ensure_quickjs() {
 }
 
 cmd_quickjs() {
-	local src="$QJS_SRC"
-	head_ "QuickJS-NG 静态库"
+	local src="$QJS_SRC" log="$ROOT/.cache/quickjs-cl.log"
+	head_ "QuickJS-NG 静态库（$PLATFORM）"
 	[ -f "$src/quickjs.c" ] || { bad "没有 third_party/quickjs-ng/quickjs.c —— 源码在仓库里，检查拉取是否完整"; return 1; }
-
-	setup_msvc >/dev/null || return 1
-
-	local M
-	M="$(cygpath -u "$MSVC_PATH" 2>/dev/null || printf '%s' "$MSVC_PATH")"
-	local cl="$M/bin/Hostx64/x64/cl.exe"
-	local libtool="$M/bin/Hostx64/x64/lib.exe"
-	[ -f "$cl" ] || { bad "找不到 cl.exe：$cl"; return 1; }
-
 	mkdir -p "$src/build" "$ROOT/.cache"
-	echo "  编译 quickjs.c / libregexp.c / libunicode.c …"
-	# MSYS 会把 /nologo 这类参数当成路径改写掉，必须关掉参数转换 + 用 - 前缀
-	# cl 的输出留进 .cache，失败时把末尾打出来，别吞掉报错
-	if ! (cd "$src" && MSYS2_ARG_CONV_EXCL='*' "$cl" -nologo -c -O2 -std:c11 -utf-8 -Fo:build\\ quickjs.c libregexp.c libunicode.c dtoa.c >"$ROOT/.cache/quickjs-cl.log" 2>&1); then
-		tail -20 "$ROOT/.cache/quickjs-cl.log"
-		bad "编译失败（完整输出 .cache/quickjs-cl.log）"
-		return 1
-	fi
-	if ! (cd "$src" && MSYS2_ARG_CONV_EXCL='*' "$libtool" -nologo -OUT:build/quickjs-ng.lib build/quickjs.obj build/libregexp.obj build/libunicode.obj build/dtoa.obj >"$ROOT/.cache/quickjs-lib.log" 2>&1); then
-		tail -20 "$ROOT/.cache/quickjs-lib.log"
-		bad "打包 .lib 失败（完整输出 .cache/quickjs-lib.log）"
-		return 1
+	: > "$log"
+	echo "  编译 quickjs.c / libregexp.c / libunicode.c / dtoa.c …"
+
+	if [ "$PLATFORM" = windows ]; then
+		setup_msvc >/dev/null || return 1
+		local M
+		M="$(cygpath -u "$MSVC_PATH" 2>/dev/null || printf '%s' "$MSVC_PATH")"
+		local cl="$M/bin/Hostx64/x64/cl.exe"
+		local libtool="$M/bin/Hostx64/x64/lib.exe"
+		[ -f "$cl" ] || { bad "找不到 cl.exe：$cl"; return 1; }
+
+		# MSYS 会把 /nologo 这类参数当成路径改写掉，必须关掉参数转换 + 用 - 前缀
+		# cl 的输出留进 .cache，失败时把末尾打出来，别吞掉报错
+		if ! (cd "$src" && MSYS2_ARG_CONV_EXCL='*' "$cl" -nologo -c -O2 -std:c11 -utf-8 -Fo:build\\ quickjs.c libregexp.c libunicode.c dtoa.c >"$log" 2>&1); then
+			tail -20 "$log"
+			bad "编译失败（完整输出 .cache/quickjs-cl.log）"
+			return 1
+		fi
+		if ! (cd "$src" && MSYS2_ARG_CONV_EXCL='*' "$libtool" -nologo -OUT:build/quickjs-ng.lib build/quickjs.obj build/libregexp.obj build/libunicode.obj build/dtoa.obj >"$ROOT/.cache/quickjs-lib.log" 2>&1); then
+			tail -20 "$ROOT/.cache/quickjs-lib.log"
+			bad "打包 .lib 失败（完整输出 .cache/quickjs-lib.log）"
+			return 1
+		fi
+	else
+		# Linux / macOS 只需要 cc + ar，产物是 libquickjs-ng.a。
+		# -fPIC 留着：以后要接动态库不用重编，静态链接也无害。
+		local cc="${CC:-cc}" ar="${AR:-ar}"
+		command -v "$cc" >/dev/null 2>&1 || { bad "找不到 C 编译器：$cc（用 CC 指定）"; return 1; }
+		command -v "$ar" >/dev/null 2>&1 || { bad "找不到 ar：$ar（用 AR 指定）"; return 1; }
+		for f in $QJS_SOURCES; do
+			if ! (cd "$src" && "$cc" -O2 -std=c11 -fPIC -c "$f" -o "build/${f%.c}.o" >>"$log" 2>&1); then
+				tail -20 "$log"
+				bad "编译 $f 失败（完整输出 .cache/quickjs-cl.log）"
+				return 1
+			fi
+		done
+		if ! (cd "$src" && "$ar" rcs build/libquickjs-ng.a build/quickjs.o build/libregexp.o build/libunicode.o build/dtoa.o >"$ROOT/.cache/quickjs-lib.log" 2>&1); then
+			tail -20 "$ROOT/.cache/quickjs-lib.log"
+			bad "打包 .a 失败（完整输出 .cache/quickjs-lib.log）"
+			return 1
+		fi
 	fi
 
-	ok "third_party/quickjs-ng/build/quickjs-ng.lib（$(du -h "$src/build/quickjs-ng.lib" | cut -f1)）"
+	ok "$QJS_LIB（$(du -h "$QJS_LIB" | cut -f1)）"
 	return 0
 }
 
@@ -788,25 +852,29 @@ choose_language() {
 print_menu() {
 	printf '\n==============================================================\n'
 	say "  FNF-PE RealQuickJS 工具箱" "  FNF-PE RealQuickJS Toolbox"
-	printf '==============================================================\n\n'
+	printf '==============================================================\n'
+	say "  目标 $PLATFORM  →  export/$MODE/$PLATFORM_DIR" "  target $PLATFORM  →  export/$MODE/$PLATFORM_DIR"
+	printf '\n'
 	if [ "$L" = "en" ]; then
 		printf '  1)  Environment check\n'
 		printf '  2)  Build                release / debug / clean (sub-menu)\n'
 		printf '  3)  Assets              copy+verify / verify only (sub-menu)\n'
 		printf '  4)  Lua compat audit    function-name diff against an upstream tree\n'
 		printf '  5)  Rebuild import map  regenerate the vanilla HScript import table\n'
-		printf '  6)  QuickJS library     Windows\n'
+		printf '  6)  QuickJS library     %s\n' "$PLATFORM"
 		printf '  0)  Quit\n'
 		printf '\n  Names also work: release debug clean verify audit imports quickjs\n'
+		printf '  Platform: windows linux mac (e.g. "linux release", PE_PLATFORM=mac)\n'
 	else
 		printf '  1)  环境体检       桌面\n'
 		printf '  2)  编译           release / debug / 全量重编（二级菜单）\n'
 		printf '  3)  素材           铺+校验 / 只校验（二级菜单）\n'
 		printf '  4)  Lua 兼容审计   拿上游源码树当基准，比 add_callback 注册的函数名\n'
 		printf '  5)  重建 import 表 扫 source_vanilla 重生成 HScript 的 import 隔离表\n'
-		printf '  6)  QuickJS 静态库 Windows\n'
+		printf '  6)  QuickJS 静态库 %s\n' "$PLATFORM"
 		printf '  0)  退出\n'
 		printf '\n  名字也能用：release debug clean verify audit imports quickjs\n'
+		printf '  平台别名：windows linux mac（如 "linux release"、PE_PLATFORM=mac）\n'
 	fi
 	printf '\n  > '
 }
@@ -842,6 +910,18 @@ run_action() {
 		quickjs)
 			cmd_quickjs ;;
 
+		# ---- 平台别名：先切平台再编 release（后面可跟 debug / clean）——
+		windows|linux|mac|macos)
+			local p="$act" mode
+			shift
+			set_platform "$p" || return 2
+			mode="${1:-release}"
+			case "$mode" in
+				debug) MODE=debug;   cmd_build 0 ;;
+				clean) MODE=release; cmd_build 1 ;;
+				*)     MODE=release; cmd_build 0 ;;
+			esac ;;
+
 		# ---- 菜单编号 ———
 		1) run_action env ;;
 		2) run_action build ;;
@@ -856,7 +936,9 @@ run_action() {
 		clean)       MODE=release; cmd_build 1 ;;
 		verify)      cmd_assets 1 ;;
 		assets-full) cmd_assets 0 ;;
-		quickjs-win) cmd_quickjs ;;
+		quickjs-win)  set_platform windows; cmd_quickjs ;;
+		quickjs-linux) set_platform linux;   cmd_quickjs ;;
+		quickjs-mac)   set_platform mac;     cmd_quickjs ;;
 		audit)       cmd_audit "${1:-}" ;;
 		help)        usage ;;
 		0|q|Q)       return 99 ;;

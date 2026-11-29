@@ -1,108 +1,160 @@
-# This is a basic workflow to help you get started with Actions
-
 name: Build
 
-
-# Controls when the action will run.
+# 提交 / PR 都不触发，只从 Actions 页面手动点 Run workflow。
 on:
-  # Triggers the workflow on push or pull request events but only for the master branch
-  push:
-    branches: [ main, experimental ]
-  pull_request:
-    branches: [ main, experimental ]
-
-  # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag（留空用 build-<run_number>）'
+        required: false
+        type: string
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
+permissions:
+  contents: write
+
 jobs:
-  # This workflow contains a single job called "build"
-  buildLinux:
-    # The type of runner that the job will run on
+  # 先建好 release，三个 build job 再各传各的 zip，避免并发创建撞车。
+  prepare:
     runs-on: ubuntu-latest
-
-    # Steps represent a sequence of tasks that will be executed as part of the job
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4.1.7
+      - name: Resolve tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          tag="${INPUT_TAG:-build-$RUN_NUMBER}"
+          tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '_')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh release create "$TAG" --title "$TAG" --notes "Manual build from $SHA" || true
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows
+            out_dir: windows
+            package: win64
+          - os: ubuntu-latest
+            platform: linux
+            out_dir: linux
+            package: linux64
+          - os: macos-15
+            platform: mac
+            out_dir: macos
+            package: macos
+    runs-on: ${{ matrix.os }}
+    env:
+      # Windows 上 manage.sh 会拿 conhost 包一层并吃掉退出码，CI 里必须跳过。
+      PE_IN_CONHOST: '1'
+      PE_PLATFORM: ${{ matrix.platform }}
+      # windows-latest 只有 MSVC 14.4x，本地默认挡掉的那套在这里放开。
+      PE_ALLOW_MSVC_NEW: '1'
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
       - uses: krdlab/setup-haxe@master
         with:
-          haxe-version: 4.3.4
-      # Runs a set of commands using the runners shell
-      - name: Install Haxelib
-        run: |
-          sudo apt-get install libvlc-dev
-          sudo apt-get install libvlccore-dev
-          haxelib setup ~/haxelib
-          haxelib install hxcpp > /dev/null --quiet
-          chmod +x ./setup/unix.sh
-          sh ./setup/unix.sh
-      - name: Skip SScript setup mode
-        run: echo 'oy9:showMacroty8:loopCosti25y10:includeAllfg' >> ~/settings.cocoa
-      - name: Create Version Tag
-        run: echo "${{github.run_id}}" > VERSION
-      - name: Compile
-        run: haxelib run lime build Project.xml linux --app-version="4.0.0-${{ github.run_id}}" -D officialBuild
-      - name: Publish Artifact
-        uses: actions/upload-artifact@v4.3.4
-        with:
-          name: linuxBuild
-          path: 'export/release/linux/bin'
-  buildWindows:
-    runs-on: windows-latest
+          haxe-version: 4.3.7
 
+      - name: Haxelib path
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            haxelib setup "$(cygpath -w "$HOME/haxelib")"
+          else
+            haxelib setup "$HOME/haxelib"
+          fi
+
+      - name: System deps (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y vlc libvlc-dev libvlccore-dev
+
+      - name: Git-based haxelibs
+        shell: bash
+        run: |
+          haxelib git flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
+          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit
+          haxelib git funkin.vis  https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
+          haxelib git grig.audio  https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+
+      - name: Pinned libs and env check
+        shell: bash
+        # manage.sh 的 LIBS 是唯一版本清单，缺失会现场装；版本号不许自动升级。
+        run: bash manage.sh --zh env
+
+      - name: QuickJS static library
+        shell: bash
+        run: bash manage.sh --zh quickjs
+
+      - name: Build release
+        shell: bash
+        run: bash manage.sh --zh release
+
+      - name: Package and upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="export/release/${{ matrix.out_dir }}/bin"
+          [ -d "$BIN" ] || { echo "no build output: $BIN"; exit 1; }
+          ARCHIVE="RealQuickJS-${RELEASE_TAG}-${{ matrix.package }}.zip"
+          ROOT="$(pwd)"
+
+          # PNG/OGG 本来就压不动，ZIP_STORED 省时间；本地的 crash/testout 和上游 README 不进包。
+          if command -v 7z >/dev/null 2>&1; then
+            (cd "$BIN" && 7z a -tzip -mx=0 "$ROOT/$ARCHIVE" . -xr!crash -xr!testout '-x!do NOT readme.txt')
+          elif command -v zip >/dev/null 2>&1; then
+            (cd "$BIN" && zip -qr -0 "$ROOT/$ARCHIVE" . -x 'crash/*' 'testout/*' 'do NOT readme.txt')
+          else
+            (cd "$BIN" && ARCHIVE="$ROOT/$ARCHIVE" python -c '
+          import os, zipfile
+          out = os.environ["ARCHIVE"]
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+              for dp, dn, fn in os.walk("."):
+                  dn[:] = [d for d in dn if d not in ("crash", "testout")]
+                  for f in fn:
+                      if f == "do NOT readme.txt":
+                          continue
+                      p = os.path.join(dp, f)
+                      z.write(p, p)
+          ')
+          fi
+
+          gh release upload "$RELEASE_TAG" "$ARCHIVE" --clobber
+          echo "uploaded $ARCHIVE"
+
+  summary:
+    needs: [prepare, build]
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4.1.7
-
-      - uses: krdlab/setup-haxe@master
-        with:
-          haxe-version: 4.3.4
-      # Runs a set of commands using the runners shell
-      - name: Install Haxelib
+      - name: Download links
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          STATUS: ${{ needs.build.result }}
         run: |
-          haxelib setup C:/haxelib
-          haxelib install hxcpp > /dev/null --quiet
-          .\"setup/windows.bat"
-        shell: cmd
-      - name: Skip SScript setup mode
-        run: echo 'oy9:showMacroty8:loopCosti25y10:includeAllfg' >> %USERPROFILE%/settings.cocoa
-        shell: cmd
-      - name: Create Version Tag
-        run: echo "${{github.run_id}}" > VERSION
-      - name: Compile
-        run: haxelib run lime build windows --app-version="4.0.0-${{ github.run_id}}"  -D officialBuild
-      - name: Publish Artifact
-        uses: actions/upload-artifact@v4.3.4
-        with:
-          name: windowsBuild
-          path: export/release/windows/bin
-  buildMac:
-    runs-on: macos-15
-
-    steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v4.1.7
-
-      - uses: krdlab/setup-haxe@master
-        with:
-          haxe-version: 4.3.4
-      # Runs a set of commands using the runners shell
-      - name: Install Haxelib
-        run: |
-          haxelib setup ~/haxelib
-          haxelib install hxcpp > /dev/null --quiet
-          chmod +x ./setup/unix.sh
-          sh ./setup/unix.sh
-      - name: Skip SScript setup mode
-        run: echo 'oy9:showMacroty8:loopCosti25y10:includeAllfg' >> ~/settings.cocoa
-      - name: Create Version Tag
-        run: echo "${{github.run_id}}" > VERSION
-      - name: Compile
-        run: haxelib run lime build mac --app-version="4.0.0-${{ github.run_id}}"  -D officialBuild
-      - name: Publish Artifact
-        uses: actions/upload-artifact@v4.3.4
-        with:
-          name: macBuild
-          path: export/release/macos/bin
+          {
+            echo "### 手动构建：$STATUS"
+            echo
+            echo "Release: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
+            echo
+            for p in win64 linux64 macos; do
+              echo "- $p: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/RealQuickJS-$TAG-$p.zip"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"

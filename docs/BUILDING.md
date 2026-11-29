@@ -1,7 +1,109 @@
 # Psych Engine Build Instructions
 
+* [三端构建速查](#三端构建速查)
+* [依赖版本（别随手升级）](#依赖版本别随手升级)
+* [编译期改底层库](#编译期改底层库)
+* [GitHub Actions 手动构建](#github-actions-手动构建)
 * [Dependencies](#dependencies)
 * [Building](#building)
+
+---
+
+# 三端构建速查
+
+`manage.sh` 是唯一入口，Windows / Linux / macOS 用同一套命令。默认 `windows`，
+可用 `PE_PLATFORM=linux|mac` 或平台别名切换：
+
+```bash
+./manage.sh --zh release             # 当前平台，增量 release
+./manage.sh --zh windows release     # Windows → export/release/windows/bin
+./manage.sh --zh linux release       # Linux   → export/release/linux/bin
+./manage.sh --zh mac release         # macOS  → export/release/macos/bin（注意目录叫 macos）
+./manage.sh --zh linux debug         # 带参数跳过二级菜单
+./manage.sh --zh clean               # 当前平台全量重编
+./manage.sh --zh assets-full         # 只铺素材 + 校验，不重编
+```
+
+Windows 上别用 WSL 的 `bash` 跑脚本，它找不到 haxe/MSVC：用仓库根目录的
+`manage.bat`，或者设 `PE_IN_CONHOST=1` 再调 `./manage.sh`（CI 里也是这条路径）。
+`manage.sh` 默认只认 MSVC 14.3x（14.4x 的 xlocale 跟 hxcpp 4.3.2 有 C2893）；
+如果机器上只有新工具链，设 `PE_ALLOW_MSVC_NEW=1` 强制用它，编译失败再说。
+
+脚本每次 build 前会检查 QuickJS-NG 静态库：缺了或源码比库新就先编。
+Windows 产物 `third_party/quickjs-ng/build/quickjs-ng.lib` 用 MSVC `cl`/`lib` 编；
+Linux / macOS 产物 `third_party/quickjs-ng/build/libquickjs-ng.a` 用 `cc`/`ar` 编，
+可用 `CC` / `AR` 覆盖。`QuickJSHandler.hx` 的 `@:buildXml` 按平台分流链接，
+Windows 链接 `.lib`，另两端链接 `-lquickjs-ng` 并补 `-lm`。
+
+---
+
+# 依赖版本（别随手升级）
+
+这套库版本是三棵树一起实测过的，`Project.xml` 里的 `--macro addMetadata`
+直接改 openfl / flixel 的类结构，换小版本都可能编译期炸。`manage.sh` 的
+`LIBS` 是唯一清单，`haxelib install` 时按这个来：
+
+| 库 | 版本 |
+|---|---|
+| Haxe | 4.3.7 |
+| hxcpp | 4.3.2 |
+| openfl | 9.3.3 |
+| lime | 8.1.2 |
+| flixel / flixel-addons / flixel-tools / flixel-ui | 5.6.1 / 3.2.2 / 1.5.1 / 2.6.5 |
+| hscript / hscript-iris | 2.5.0 / 1.1.3 |
+| hxvlc / hxdiscord_rpc | 2.0.1 / 1.2.4 |
+| tjson / format | 1.4.0 / 3.8.0 |
+
+四个 git 源固定在这几个提交（版本号检查只看 `.current`，git 源要手动装）：
+
+```bash
+haxelib git flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
+haxelib git linc_luajit https://github.com/superpowers04/linc_luajit
+haxelib git funkin.vis  https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
+haxelib git grig.audio  https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+```
+
+`docs/HANDOFF_DUAL_ENGINE.md` 里写的 openfl 9.5.2 / lime 8.3.1 是 11-13 那次尝试的
+历史记录，后来回退到 9.3.3 / 8.1.2，以本节为准。
+
+Linux 还需系统包：`libvlc-dev libvlccore-dev`（hxvlc 直接链系统 libvlc）；
+macOS 上 hxvlc 自带 dylib，不用额外装 VLC。Windows 要 VS Build Tools 的
+C++ 工作负载 + Windows 10 SDK。
+
+---
+
+# 编译期改底层库
+
+本仓不直接改 haxelib 里的库文件，用 `Project.xml` 的 `--macro addMetadata`
+在编译期给四个类注入 `@:build(...)`：
+
+- `openfl.display.BitmapData` → `imageSourceWidth/Height`
+- `flixel.graphics.FlxGraphic` → 逻辑宽高 + `textureScaleX/Y`
+- `flixel.graphics.frames.FlxFrame` → 单帧按逻辑尺寸建框、放大矩阵
+- `flixel.graphics.tile.FlxDrawQuadsItem` → quad 和矩阵按缩放还原
+
+逻辑在 `source_body/body/backend/macros/TextureCompressionMacro.hx`。
+所以升级 flixel/openfl 之前先看这四个类的实现还在不在；CI 也必须装上面的死版本，
+不能让 haxelib 自动升到最新版。
+
+---
+
+# GitHub Actions 手动构建
+
+`.github/workflows/main.yml` 只有 `workflow_dispatch`，push / PR 不会自动触发。
+进仓库 Actions 页 → 选 **Build** → **Run workflow**，填可选 `tag` 后手动执行。
+三个 job 并行跑 windows / linux / macos：
+
+1. 装 Haxe 4.3.7 + 上面那套固定版本 haxelib 库；
+2. `manage.sh --zh env` 体检，再编 QuickJS 静态库；
+3. `manage.sh --zh <平台> release` 编译；
+4. 把 `export/release/<平台>/bin` 整个打成 zip（含 assets、mods 空目录、
+   engine.txt、VLC 插件），上传到同一次运行的 GitHub Release；
+5. 运行结束后 Action 页面和 Release 页都能看到三个完整包的下载链接。
+
+`tag` 不填就用 `build-<run_number>`。产物是三个独立 zip，不按平台拆包。
+Linux 包运行时还需要本机有 VLC/libvlc（hxvlc 链的是系统库）；Windows / macOS
+的 VLC 库已经在包里。
 
 ---
 
@@ -11,15 +113,19 @@
 
 - 源码随仓库提交在 `third_party/quickjs-ng/`（约 12.8 万行，MIT）。这个目录必须在，
   否则编译在链接阶段挂。
-- 编译产物 `third_party/quickjs-ng/build/quickjs-ng.lib` 不进版本库（在 `.gitignore` 里），
-  由本机 MSVC 现场编。
+- 编译产物不进版本库（在 `.gitignore` 里）：Windows 是
+  `third_party/quickjs-ng/build/quickjs-ng.lib`，Linux / macOS 是同目录下的
+  `libquickjs-ng.a`。三端都在 build 前现场编。
 - 编译（2 号功能）会自动检查：静态库不存在，或 `quickjs.c` / `libregexp.c` /
-  `libunicode.c` / `dtoa.c` 比它新，就先编静态库再编引擎。想强制重编跑 6 号功能。
-- 编译命令固定为 MSVC `cl /c /O2 /std:c11 /utf-8`，四个源文件，规则写在 `manage.sh` 的
-  `cmd_quickjs()` 里。换了 QuickJS 版本跑一次 6 号功能。
+  `libunicode.c` / `dtoa.c` 比它新，就先编静态库再编引擎。想强制重编跑 6 号功能
+  （或 `./manage.sh --zh quickjs-linux` / `quickjs-mac`）。
+- Windows 用 MSVC `cl /c /O2 /std:c11 /utf-8` + `lib`；另两端用 `cc -O2 -std=c11 -fPIC`
+  + `ar rcs`。四个源文件，规则写在 `manage.sh` 的 `cmd_quickjs()` 里。换了 QuickJS
+  版本跑一次 6 号功能。
 
-链接方式是 `source/jsruntime/QuickJSHandler.hx` 顶部的 `@:buildXml`，用相对路径
-（`third_party/quickjs-ng`），整个项目挪目录、换机器都不用改。
+链接方式是 `source_body/body/jsruntime/QuickJSHandler.hx` 顶部的 `@:buildXml`，
+用相对路径（`third_party/quickjs-ng`），整个项目挪目录、换机器都不用改。
+Windows 链 `.lib`，Linux / macOS 链 `-lquickjs-ng`，Linux 另外补 `-lm`。
 
 ---
 

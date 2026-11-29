@@ -85,7 +85,7 @@ export/<mode>/windows/bin/             构建产物，engine.txt 在这里
 | `docs/JS_TRANSPILE_HISTORY.md` | Troll 转译器原始说明 + 30 条 issue 存档 |
 | `docs/SCRIPT_ISOLATION_AUDIT.md` | 三棵树脚本隔离问题表。动 `Paths` / 别名表前先看 |
 | `docs/COMPAT_REVIEW.md` | 挑刺式审查，项目定位说明 |
-| `docs/BUILDING.md` | 上游 Haxe 环境搭建步骤 |
+| `docs/BUILDING.md` | 三端本地构建、锁定库版本、手动触发的 CI 出包说明 |
 
 ---
 

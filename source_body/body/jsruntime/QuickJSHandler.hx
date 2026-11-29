@@ -20,7 +20,11 @@ import backend.MusicBeatState;
 @:buildXml('
 <target id="haxe">
 	<libpath name="../../../../third_party/quickjs-ng/build" />
-	<lib name="quickjs-ng.lib" />
+	<lib name="quickjs-ng.lib" if="windows" />
+	<lib name="-lquickjs-ng" if="linux" />
+	<lib name="-lquickjs-ng" if="mac" />
+	<!-- quickjs 用了 math，hxcpp 的 linux toolchain 只默认带 -ldl -->
+	<lib name="-lm" if="linux" />
 </target>
 ')
 @:cppFileCode('
