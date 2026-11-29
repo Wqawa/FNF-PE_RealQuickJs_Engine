@@ -74,10 +74,24 @@ jobs:
       - name: Git-based haxelibs
         shell: bash
         run: |
-          haxelib git flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
-          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit
-          haxelib git funkin.vis  https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
-          haxelib git grig.audio  https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+          # haxelib git 在 macOS arm64 的 runner 上会段错误，直接按它的目录布局 clone。
+          install_git_lib() {
+            name="$1"; url="$2"; ref="$3"
+            dir="$HOME/haxelib/$name/git"
+            if [ ! -d "$dir/.git" ]; then git clone "$url" "$dir"; fi
+            if [ -n "$ref" ]; then git -C "$dir" checkout "$ref"; fi
+            mkdir -p "$HOME/haxelib/$name"
+            printf 'git' > "$HOME/haxelib/$name/.current"
+          }
+          install_git_lib flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
+          install_git_lib linc_luajit https://github.com/superpowers04/linc_luajit ''
+          install_git_lib funkin.vis  https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
+          install_git_lib grig.audio  https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+
+      - name: Reset lime config
+        shell: bash
+        # runner 自带的 ~/.lime/config.xml 有大写 define，lime 会 putEnv 后抛异常。
+        run: rm -f "$HOME/.lime/config.xml"
 
       - name: Pinned libs and env check
         shell: bash
