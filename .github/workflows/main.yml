@@ -130,10 +130,13 @@ jobs:
           rm -rf "$STAGE" && mkdir -p "$STAGE"
 
           # 只收二进制，按原目录结构摆好，不塞素材和 mods。
-          # macOS 的主程序是 .app/Contents/MacOS/ 里那个无后缀可执行文件，
-          # 得连整个 .app 壳一起收（Info.plist 等），否则下载下来跑不起来。
+          # macOS 的主程序、ndll、dylib 都在 .app/Contents/MacOS/ 里，
+          # 主程序没有后缀；Info.plist 一起带上，Resources/assets 不进包。
           if [ "$RUNNER_OS" = "macOS" ]; then
-            rsync -a --include='*/' --include='*.app/***' \
+            rsync -a --include='*/' \
+              --include='*/Contents/MacOS/*' \
+              --include='*/Contents/Info.plist' \
+              --include='*/Contents/PkgInfo' \
               --include='*.exe' --include='*.EXE' \
               --include='*.dll' --include='*.DLL' \
               --include='*.ndll' --include='*.NDLL' \

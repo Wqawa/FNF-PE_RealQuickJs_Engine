@@ -99,8 +99,8 @@ C++ 工作负载 + Windows 10 SDK。
 3. `manage.sh --zh <平台> release` 编译；
 4. 只把 `export/release/<平台>/bin` 里的二进制按原目录结构打成 `*-bin.zip`，
    作为 Artifact 上传到本次 Run；素材和 mods 不进包。Windows / Linux 收
-   `exe` / `dll` / `ndll`；macOS 的主程序是没有后缀的
-   `*.app/Contents/MacOS/<名字>`，所以整个 `.app` 壳一起收，外加 `ndll` / `dylib`；
+   `exe` / `dll` / `ndll`；macOS 收 `*.app/Contents/MacOS/` 下的主程序
+   （没有后缀）、`ndll` / `dylib`，再加 `Info.plist`，`Resources/assets` 不进包；
 5. 运行结束后，Run 页面的 Artifacts 列表里每个平台一个下载按钮，
    工作流摘要也会写出三个直达链接。
 
