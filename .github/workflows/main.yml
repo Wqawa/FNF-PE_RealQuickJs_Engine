@@ -74,21 +74,15 @@ jobs:
       - name: Git-based haxelibs
         shell: bash
         run: |
-          # haxelib git 在 macOS arm64 的 runner 上会段错误，直接按它的目录布局 clone。
-          install_git_lib() {
-            name="$1"; url="$2"; ref="$3"
-            # haxelib 把点号存成逗号目录：grig.audio -> grig,audio
-            base=$(printf '%s' "$name" | tr '.' ',')
-            dir="$HOME/haxelib/$base/git"
-            if [ ! -d "$dir/.git" ]; then git clone "$url" "$dir"; fi
-            if [ -n "$ref" ]; then git -C "$dir" checkout "$ref"; fi
-            mkdir -p "$HOME/haxelib/$base"
-            printf 'git' > "$HOME/haxelib/$base/.current"
-          }
-          install_git_lib flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e
-          install_git_lib linc_luajit https://github.com/superpowers04/linc_luajit ''
-          install_git_lib funkin.vis  https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90
-          install_git_lib grig.audio  https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666
+          # macOS arm64 的 haxelib git 会在退出时段错误，但库其实已经装好；
+          # 吞掉退出码后逐个用 haxelib path 验证，装不上就立刻失败。
+          haxelib git flxanimate  https://github.com/Dot-Stuff/flxanimate 768740a56b26aa0c072720e0d1236b94afe68e3e || true
+          haxelib git linc_luajit https://github.com/superpowers04/linc_luajit || true
+          haxelib git funkin.vis  https://github.com/FunkinCrew/funkVis 22b1ce089dd924f15cdc4632397ef3504d464e90 || true
+          haxelib git grig.audio  https://gitlab.com/haxe-grig/grig.audio.git cbf91e2180fd2e374924fe74844086aab7891666 || true
+          for lib in flxanimate linc_luajit funkin.vis grig.audio; do
+            haxelib path "$lib" >/dev/null || { echo "haxelib $lib missing"; exit 1; }
+          done
 
       - name: Reset lime config
         shell: bash
@@ -116,6 +110,11 @@ jobs:
       - name: Build release
         shell: bash
         run: bash manage.sh --zh release
+
+      - name: Dump build log on failure
+        if: failure()
+        shell: bash
+        run: tail -100 .cache/build-release.log || true
 
       - name: Package binaries
         shell: bash
