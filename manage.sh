@@ -181,9 +181,9 @@ check_libs() {
 		if [ -z "$cur" ]; then
 			if [ "$ver" = "git" ]; then
 				# git 源没法自动装，只提示，不计入缺失
-				warn "$name（git 源，需手动 haxelib git）"
+				warn "${name}（git 源，需手动 haxelib git）"
 			else
-				bad "$name（未安装，期望 $ver）"; missing=$((missing + 1))
+				bad "${name}（未安装，期望 ${ver}）"; missing=$((missing + 1))
 			fi
 			continue
 		fi
@@ -193,7 +193,7 @@ check_libs() {
 			ok "$name $cur"
 		else
 			# 版本不符也算需要处理，否则 fix_libs 永远不会去切它
-			warn "$name 版本是 $cur，清单写的是 $ver"; missing=$((missing + 1))
+			warn "${name} 版本是 ${cur}，清单写的是 ${ver}"; missing=$((missing + 1))
 		fi
 	done <<EOF
 $LIBS
@@ -427,7 +427,7 @@ cmd_build() {
 	# 死等，表现是 haxe 退出、cl 挂着 CPU 0.01s 十几分钟不动（2026-11 撞了 4 次）。
 	# 压到 2 线程就没事，单个 cl 只慢一点。PE_COMPILE_THREADS 可以临时调。
 	args+=(-D "HXCPP_COMPILE_THREADS=${PE_COMPILE_THREADS:-2}")
-	say "  编译（$MODE）…" "  building ($MODE)…"
+	say "  编译（${MODE}）…" "  building ($MODE)…"
 	local t0
 	t0=$(date +%s)
 	if ! haxelib run lime "${args[@]}" 2>&1 | tee ".cache/build-$MODE.log" | tail -3; then
@@ -444,12 +444,12 @@ AUDIO_SKIP='*.mp3'
 
 copy_tree() {
 	local src="$1" dst="$2" label="$3" before after
-	mkdir -p "$dst" || { bad "$label：建不出目录"; return; }
+	mkdir -p "$dst" || { bad "${label}：建不出目录"; return; }
 	before=$(find "$dst" -type f 2>/dev/null | wc -l)
 	if [ "$PLATFORM" = mac ]; then
 		# BSD cp 没有 --parents / -t，macOS 自带的 rsync 干这事
 		if ! rsync -a --exclude="$AUDIO_SKIP" "$src/" "$dst/" 2>/dev/null; then
-			bad "$label：rsync 拷贝失败"
+			bad "${label}：rsync 拷贝失败"
 			return
 		fi
 	elif ! (cd "$src" && find . -type f ! -name "$AUDIO_SKIP" -exec cp -l --parents -n -t "$dst" {} + 2>/dev/null); then
@@ -466,7 +466,7 @@ cmd_assets() {
 	mkdir -p "$TMP"
 	BAD=0
 
-	[ -d "$BIN" ] || { say "没有 $BIN，先编译" "no $BIN, build first"; return 1; }
+	[ -d "$BIN" ] || { say "没有 ${BIN}，先编译" "no $BIN, build first"; return 1; }
 
 	head_ "素材（源：assets/<版本>）"
 	if [ "$check" = 1 ]; then
@@ -688,7 +688,7 @@ EOF
 }
 EOF
 	} > "$out"
-	ok "$out（$n 个类/枚举）"
+	ok "${out}（${n} 个类/枚举）"
 	say "  表更新了，重新编译才会生效（跑 2 号）" "  table updated; rebuild (item 2) to pick it up"
 	return 0
 }
@@ -721,7 +721,7 @@ ensure_quickjs() {
 
 cmd_quickjs() {
 	local src="$QJS_SRC" log="$ROOT/.cache/quickjs-cl.log"
-	head_ "QuickJS-NG 静态库（$PLATFORM）"
+	head_ "QuickJS-NG 静态库（${PLATFORM}）"
 	[ -f "$src/quickjs.c" ] || { bad "没有 third_party/quickjs-ng/quickjs.c —— 源码在仓库里，检查拉取是否完整"; return 1; }
 	mkdir -p "$src/build" "$ROOT/.cache"
 	: > "$log"
@@ -751,10 +751,10 @@ cmd_quickjs() {
 		# Linux / macOS 只需要 cc + ar，产物是 libquickjs-ng.a。
 		# -fPIC 留着：以后要接动态库不用重编，静态链接也无害。
 		local cc="${CC:-cc}" ar="${AR:-ar}"
-		command -v "$cc" >/dev/null 2>&1 || { bad "找不到 C 编译器：$cc（用 CC 指定）"; return 1; }
-		command -v "$ar" >/dev/null 2>&1 || { bad "找不到 ar：$ar（用 AR 指定）"; return 1; }
+		command -v "$cc" >/dev/null 2>&1 || { bad "找不到 C 编译器：${cc}（用 CC 指定）"; return 1; }
+		command -v "$ar" >/dev/null 2>&1 || { bad "找不到 ar：${ar}（用 AR 指定）"; return 1; }
 		for f in $QJS_SOURCES; do
-			if ! (cd "$src" && "$cc" -O2 -std=c11 -fPIC -c "$f" -o "build/${f%.c}.o" >>"$log" 2>&1); then
+			if ! (cd "$src" && "$cc" -D_GNU_SOURCE -D_DEFAULT_SOURCE -O2 -std=c11 -fPIC -c "$f" -o "build/${f%.c}.o" >>"$log" 2>&1); then
 				tail -20 "$log"
 				bad "编译 $f 失败（完整输出 .cache/quickjs-cl.log）"
 				return 1
@@ -767,7 +767,7 @@ cmd_quickjs() {
 		fi
 	fi
 
-	ok "$QJS_LIB（$(du -h "$QJS_LIB" | cut -f1)）"
+	ok "${QJS_LIB}（$(du -h "$QJS_LIB" | cut -f1)）"
 	return 0
 }
 
@@ -827,7 +827,7 @@ cmd_audit() {
 	sed 's/^/    /' .cache/extra.txt | head -40
 	printf '\n  报告写到 .cache/compat_report.md\n'
 	{
-		echo "# Lua API 兼容审计（基准：$ref）"
+		echo "# Lua API 兼容审计（基准：${ref}）"
 		echo
 		echo "- 基准函数：$a"
 		echo "- 本仓函数：$b"
