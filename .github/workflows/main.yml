@@ -84,19 +84,15 @@ jobs:
             haxelib path "$lib" >/dev/null || { echo "haxelib $lib missing"; exit 1; }
           done
 
-      - name: Reset lime config
+      - name: Disable lime config
+        if: runner.os != 'Windows'
         shell: bash
-        # runner 的 ~/.hxcpp_config.xml 里有大写 define，lime 会 putEnv 后抛异常。
-        # 给一份空配置，让 ConfigHelper 不再从 runner 那儿继承。
+        # runner 的 ~/.hxcpp_config.xml 里有大写 define，lime 8.1.2 会逐个 putEnv，
+        # Linux/macOS 的 neko 在这里抛 std@put_env。空 xml 不管用（照样读进 defines），
+        # 指向一个不存在的文件，ConfigHelper.getConfig() 才会返回 null 跳过这段。
         run: |
           mkdir -p .cache
-          cat > .cache/lime-config.xml <<'EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <config>
-          	<section id="defines"></section>
-          </config>
-          EOF
-          echo "LIME_CONFIG=$(pwd)/.cache/lime-config.xml" >> "$GITHUB_ENV"
+          echo "LIME_CONFIG=$(pwd)/.cache/lime-config-disabled.xml" >> "$GITHUB_ENV"
 
       - name: Pinned libs and env check
         shell: bash
@@ -114,7 +110,10 @@ jobs:
       - name: Dump build log on failure
         if: failure()
         shell: bash
-        run: tail -100 .cache/build-release.log || true
+        run: |
+          grep -n -E 'Reading Lime config|Could not read Lime config|Uncaught|Called from' \
+            .cache/build-release.log | head -40 || true
+          tail -100 .cache/build-release.log || true
 
       - name: Package binaries
         shell: bash
