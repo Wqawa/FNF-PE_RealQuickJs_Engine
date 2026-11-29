@@ -351,6 +351,8 @@ cmd_env() {
 			say "  库不全，自动补齐（要网络）…" "  libraries incomplete, repairing (needs network)..."
 			if fix_libs; then
 				head_ "复查 haxelib 依赖"
+				# 第一次 check 记的 BAD 是补库前的，已经补上就别再算失败
+				BAD=0
 				check_libs || true
 			else
 				warn "自动补库失败，检查网络，或手动装 git 源的库"
@@ -948,7 +950,12 @@ run_action() {
 
 if [ -z "$L" ]; then choose_language; fi
 if [ -n "$ACTION" ]; then
-	run_action "$ACTION" "${EXTRA[@]}"
+	# macOS 自带 bash 3.2：空数组 "${EXTRA[@]}" 在 set -u 下会报 unbound
+	if [ "${#EXTRA[@]}" -gt 0 ]; then
+		run_action "$ACTION" "${EXTRA[@]}"
+	else
+		run_action "$ACTION"
+	fi
 	rc=$?
 	# 只在被 conhost 包着的那层里有意义：把真退出码带出去
 	if [ -n "${PE_BUILD_STATUS:-}" ]; then printf '%s' "$rc" > "$PE_BUILD_STATUS"; fi
