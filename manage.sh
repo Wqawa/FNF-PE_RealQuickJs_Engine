@@ -468,6 +468,19 @@ cmd_assets() {
 
 	[ -d "$BIN" ] || { say "没有 ${BIN}，先编译" "no $BIN, build first"; return 1; }
 
+	# macOS 的 Lime 把 Project.xml 里的 assets 塞进 .app/Contents/Resources，
+	# 另外两端直接在 bin/assets。校验时两边都认，路径按 assets/<版本>/... 传进来。
+	local APP_RES="$BIN/realQuickJSEngine.app/Contents/Resources"
+	asset_path() {
+		local p="$1"
+		[ -e "$BIN/$p" ] && { printf '%s' "$BIN/$p"; return; }
+		if [ "$PLATFORM" = mac ] && [ -e "$APP_RES/$p" ]; then
+			printf '%s' "$APP_RES/$p"
+			return
+		fi
+		printf '%s' "$BIN/$p"
+	}
+
 	head_ "素材（源：assets/<版本>）"
 	if [ "$check" = 1 ]; then
 		printf '  只校验，不铺\n'
@@ -531,13 +544,13 @@ cmd_assets() {
 	# weekList 每条都要有 json
 	local weeks_sub list name n badw
 	check_weeks() {
-		weeks_sub="$2"; list="$BIN/assets/$1/$weeks_sub/weekList.txt"
-		[ -f "$list" ] || { bad "assets/$1/$weeks_sub/weekList.txt 不存在"; return; }
+		weeks_sub="$(asset_path "assets/$1/$2")"; list="$weeks_sub/weekList.txt"
+		[ -f "$list" ] || { bad "assets/$1/$2/weekList.txt 不存在"; return; }
 		n=0; badw=0
 		while IFS= read -r name; do
 			name="${name%$'\r'}"; [ -z "$name" ] && continue
 			n=$((n + 1))
-			[ -f "$BIN/assets/$1/$weeks_sub/$name.json" ] || { bad "assets/$1/$weeks_sub/$name.json 不存在"; badw=$((badw + 1)); }
+			[ -f "$weeks_sub/$name.json" ] || { bad "assets/$1/$2/$name.json 不存在"; badw=$((badw + 1)); }
 		done < "$list"
 		[ "$badw" -eq 0 ] && ok "assets/$1：$n 个 week 定义都在"
 	}
@@ -548,15 +561,16 @@ cmd_assets() {
 	# 舞台 json 的 directory 目录必须存在且非空
 	local stage_sub dir
 	check_stage_dirs() {
-		stage_sub="$2"
-		[ -d "$BIN/assets/$1/$stage_sub" ] || { bad "assets/$1/$stage_sub 不存在"; return; }
+		stage_sub="$(asset_path "assets/$1/$2")"
+		[ -d "$stage_sub" ] || { bad "assets/$1/$2 不存在"; return; }
 		n=0; badw=0
-		for dir in $(grep -h '"directory"' "$BIN/assets/$1/$stage_sub"/*.json 2>/dev/null |
+		for dir in $(grep -h '"directory"' "$stage_sub"/*.json 2>/dev/null |
 			sed -n 's/.*"directory"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | LC_ALL=C sort -u); do
 			n=$((n + 1))
-			if [ ! -d "$BIN/assets/$1/$dir" ]; then
-				bad "assets/$1/$stage_sub 引用的目录 $dir 不存在"; badw=$((badw + 1))
-			elif [ -z "$(find "$BIN/assets/$1/$dir" -type f 2>/dev/null | head -1)" ]; then
+			local d="$(asset_path "assets/$1/$dir")"
+			if [ ! -d "$d" ]; then
+				bad "assets/$1/$2 引用的目录 $dir 不存在"; badw=$((badw + 1))
+			elif [ -z "$(find "$d" -type f 2>/dev/null | head -1)" ]; then
 				bad "assets/$1/$dir 是空目录"; badw=$((badw + 1))
 			fi
 		done
@@ -577,9 +591,9 @@ cmd_assets() {
 		z=$(find "$BIN/assets/$ver" -type f -size 0 ! -name '*.txt' 2>/dev/null | wc -l)
 		[ "$z" -eq 0 ] && ok "assets/$ver 没有空文件" || bad "assets/$ver 有 $z 个 0 字节文件"
 	done
-	[ -f "$BIN/assets/body/shared/images/menuDesat.png" ] && ok "标题图 body" || bad "body 少 menuDesat.png"
-	[ -f "$BIN/assets/1.0.4/shared/images/menuDesat.png" ] && ok "标题图 1.0.4" || bad "1.0.4 少 menuDesat.png"
-	[ -f "$BIN/assets/0.6.3/images/menuDesat.png" ] && ok "标题图 0.6.3" || bad "0.6.3 少 menuDesat.png"
+	[ -f "$(asset_path "assets/body/shared/images/menuDesat.png")" ] && ok "标题图 body" || bad "body 少 menuDesat.png"
+	[ -f "$(asset_path "assets/1.0.4/shared/images/menuDesat.png")" ] && ok "标题图 1.0.4" || bad "1.0.4 少 menuDesat.png"
+	[ -f "$(asset_path "assets/0.6.3/images/menuDesat.png")" ] && ok "标题图 0.6.3" || bad "0.6.3 少 menuDesat.png"
 
 	printf '\n'
 	[ "$BAD" -eq 0 ] && { say "资产齐全。" "Assets are complete."; return 0; }
