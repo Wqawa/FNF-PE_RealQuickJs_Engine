@@ -92,7 +92,7 @@ jobs:
         shell: bash
         run: bash manage.sh --zh release
 
-      - name: Package
+      - name: Package binaries
         shell: bash
         env:
           TAG: ${{ steps.tag.outputs.tag }}
@@ -100,55 +100,44 @@ jobs:
           set -euo pipefail
           BIN="export/release/${{ matrix.out_dir }}/bin"
           [ -d "$BIN" ] || { echo "no build output: $BIN"; exit 1; }
-          ARCHIVE="RealQuickJS-$TAG-${{ matrix.package }}.zip"
+          ARCHIVE="RealQuickJS-$TAG-${{ matrix.package }}-bin.zip"
+          STAGE="$(pwd)/.cache/pkg-${{ matrix.package }}"
           ROOT="$(pwd)"
+          rm -rf "$STAGE" && mkdir -p "$STAGE"
 
-          # PNG/OGG 本来就压不动，ZIP_STORED 省时间；本地的 crash/testout 和上游 README 不进包。
-          if command -v 7z >/dev/null 2>&1; then
-            (cd "$BIN" && 7z a -tzip -mx=0 "$ROOT/$ARCHIVE" . -xr!crash -xr!testout '-x!do NOT readme.txt')
-          elif command -v zip >/dev/null 2>&1; then
-            (cd "$BIN" && zip -qr -0 "$ROOT/$ARCHIVE" . -x 'crash/*' 'testout/*' 'do NOT readme.txt')
+          # 只收 exe / dll / ndll，按原目录结构摆好，不塞素材和 mods。
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            rsync -a --include='*/' --include='*.exe' --include='*.EXE' \
+              --include='*.dll' --include='*.DLL' --include='*.ndll' --include='*.NDLL' \
+              --exclude='*' "$BIN/" "$STAGE/"
           else
-            (cd "$BIN" && ARCHIVE="$ROOT/$ARCHIVE" python -c '
+            (cd "$BIN" && find . -type f \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.ndll' \) \
+              -exec cp --parents -t "$STAGE" {} +)
+          fi
+
+          if command -v 7z >/dev/null 2>&1; then
+            (cd "$STAGE" && 7z a -tzip -mx=0 "$ROOT/$ARCHIVE" .)
+          elif command -v zip >/dev/null 2>&1; then
+            (cd "$STAGE" && zip -qr -0 "$ROOT/$ARCHIVE" .)
+          else
+            (cd "$STAGE" && ARCHIVE="$ROOT/$ARCHIVE" python -c '
           import os, zipfile
           out = os.environ["ARCHIVE"]
           with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
               for dp, dn, fn in os.walk("."):
-                  dn[:] = [d for d in dn if d not in ("crash", "testout")]
                   for f in fn:
-                      if f == "do NOT readme.txt":
-                          continue
                       p = os.path.join(dp, f)
                       z.write(p, p)
           ')
           fi
+          echo "archive=$ARCHIVE"
 
-          # Artifact 免费版单包 500MB，完整包约 1GB，切成三段传。
-          SIZE=$(wc -c < "$ARCHIVE" | tr -d ' ')
-          CHUNK=$(( (SIZE + 2) / 3 ))
-          split -b "$CHUNK" "$ARCHIVE" "$ARCHIVE.part"
-          echo "split $ARCHIVE into 3 parts (chunk=$CHUNK)"
-
-      # 产物直接传 Artifact，不建 Release；三段各一个下载按钮。
-      - name: Upload artifact (part 1)
+      # 产物直接传 Artifact，不建 Release；每个平台一个下载按钮。
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-part1
-          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}.zip.partaa
-          if-no-files-found: error
-          retention-days: 90
-      - name: Upload artifact (part 2)
-        uses: actions/upload-artifact@v4
-        with:
-          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-part2
-          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}.zip.partab
-          if-no-files-found: error
-          retention-days: 90
-      - name: Upload artifact (part 3)
-        uses: actions/upload-artifact@v4
-        with:
-          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-part3
-          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}.zip.partac
+          name: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-bin
+          path: RealQuickJS-${{ steps.tag.outputs.tag }}-${{ matrix.package }}-bin.zip
           if-no-files-found: error
           retention-days: 90
 
@@ -161,21 +150,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STATUS: ${{ needs.build.result }}
-          INPUT_TAG: ${{ inputs.tag }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          tag="${INPUT_TAG:-build-$RUN_NUMBER}"
-          tag="$(printf '%s' "$tag" | tr -c 'A-Za-z0-9._-' '_')"
           {
             echo "### 手动构建：$STATUS"
             echo
-            echo "每个平台三段，点名字直接下载；同一平台的 part1/2/3 放同一目录后合并："
-            echo
-            echo '```bash'
-            for p in win64 linux64 macos; do
-              echo "cat RealQuickJS-$tag-$p.zip.part* > RealQuickJS-$tag-$p.zip"
-            done
-            echo '```'
+            echo "每个平台一个二进制包（exe / dll / ndll），点名字直接下载："
             echo
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
               --paginate --jq '.artifacts[] | [.name, .id] | @tsv' |
