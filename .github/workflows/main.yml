@@ -26,7 +26,8 @@ jobs:
             platform: linux
             out_dir: linux
             package: linux64
-          - os: macos-15
+          # lime 8.1.2 的 ndll 只有 x86_64，arm64 runner 加载不了，用 Intel 镜像。
+          - os: macos-15-intel
             platform: mac
             out_dir: macos
             package: macos

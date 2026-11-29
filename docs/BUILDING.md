@@ -106,7 +106,8 @@ C++ 工作负载 + Windows 10 SDK。
 
 CI 在 Linux / macOS 上把 `LIME_CONFIG` 指到一个不存在的文件，不让 lime 8.1.2
 去读 runner 的 `~/.hxcpp_config.xml`——那份配置里的大写 define 会让 neko 抛
-`std@put_env`。本地构建不用设这个变量。
+`std@put_env`。本地构建不用设这个变量。macOS 用 Intel runner
+（`macos-15-intel`），因为 lime 8.1.2 的 `lime.ndll` 只有 x86_64 版。
 
 `tag` 不填就用 `build-<run_number>`，它只进 Artifact 名字，不建 Release。
 包里只有关键二进制：解压到已有 `bin` 目录里替换，或者自己从仓库的
