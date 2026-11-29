@@ -12,7 +12,6 @@ JS 侧分**转译器**和**解释器**两个版本（对应游戏内 `jsEngine` 
 | `Troll`（默认） | 把 JS 转译成 Lua，跑在 FunkinLua 上 | [`source_body/body/psychlua/FunkinJS.hx`](source_body/body/psychlua/FunkinJS.hx) |
 | `QuickJS` | 真 QuickJS-NG 运行时，中间不过 Lua | [`source_body/body/jsruntime/`](source_body/body/jsruntime/) |
 
-转译器的"历史"是个故意留着的装置，存的是拿 `{`→`end` 冒充 JS 支持那件事的存证，原本塞在 `JavaScriptUtils.hx` 的注释里，2026-11-17 搬到了 [`docs/JS_TRANSPILE_HISTORY.md`](docs/JS_TRANSPILE_HISTORY.md)。
 
 ---
 
