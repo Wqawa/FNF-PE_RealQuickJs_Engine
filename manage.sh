@@ -515,11 +515,32 @@ cmd_assets() {
 
 	head_ "运行期目录"
 	if [ "$check" = 0 ]; then
-		# 没有全局 mod 了（2026-11-16 删的机制），只留三棵树各自的目录
-		for d in body 1.0.4 0.6.3; do mkdir -p "$BIN/mods/$d"; done
+		# bin/mods 里有哪些版本目录由 example_mods/ 决定（Project.xml 里 rename='mods'），
+		# 这里不再 mkdir：往 example_mods 里加减一个目录，就是加减 bin/mods 里的一个目录。
+		# 也绝不能去删 example_mods 里没有的目录 —— 那是玩家放进去的 mod。
 		[ -f "$BIN/engine.txt" ] || printf 'body' > "$BIN/engine.txt"
 	fi
-	for d in body 1.0.4 0.6.3; do [ -d "$BIN/mods/$d" ] && ok "mods/$d" || bad "mods/$d 不存在"; done
+	# example_mods 下的每个顶层目录都该在 bin/mods 里出现
+	if [ -d "$ROOT/example_mods" ]; then
+		local d
+		for d in $(cd "$ROOT/example_mods" && find . -mindepth 1 -maxdepth 1 -type d | sed 's|^\./||' | LC_ALL=C sort); do
+			[ -d "$BIN/mods/$d" ] && ok "mods/$d" || bad "mods/$d 不存在（example_mods 里有，编译没铺出来）"
+		done
+		# 模板文件也该原样铺过去
+		file_list "$ROOT/example_mods" > "$TMP/exmods.txt"
+		file_list "$BIN/mods" > "$TMP/binmods.txt"
+		LC_ALL=C comm -23 "$TMP/exmods.txt" "$TMP/binmods.txt" > "$TMP/exmiss.txt"
+		local n
+		n=$(wc -l < "$TMP/exmiss.txt")
+		if [ "$n" -eq 0 ]; then
+			ok "bin/mods 与 example_mods 一致（$(wc -l < "$TMP/exmods.txt") 个文件）"
+		else
+			bad "bin/mods 少 $n 个 example_mods 里的文件"
+			head -5 "$TMP/exmiss.txt" | sed 's/^/        /'
+		fi
+	else
+		bad "没有 example_mods/，bin/mods 里不会有任何版本目录"
+	fi
 	[ -f "$BIN/engine.txt" ] && ok "engine.txt = $(tr -d '\r\n' < "$BIN/engine.txt")" || bad "engine.txt 不存在"
 
 	head_ "素材完整性"
