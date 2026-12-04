@@ -5,16 +5,16 @@ import haxe.macro.Context;
 import haxe.macro.Expr;
 import haxe.macro.ExprTools;
 
-// 给 flixel / openfl 打的几个补丁，全部走 --macro addMetadata，不改库里的文件。
-// 目的只有一个：贴图被缩过之后，绘制时按原尺寸把 quad 缩回去。
+// patches for flixel / openfl, all applied through --macro addMetadata so no library file changes.
+// one job only: once a texture has been shrunk, put the quad back at full size at draw time.
 //
-//   openfl.display.BitmapData        —— 记原尺寸（imageSourceWidth/Height）
-//   flixel.graphics.FlxGraphic       —— 逻辑宽高取原尺寸，对外暴露 textureScale
-//   flixel.graphics.frames.FlxFrame  —— 采样区按 textureScale 收，CPU 拷贝放大回去
-//   flixel.graphics.tile.FlxDrawQuadsItem —— 提交 quad 时 rect 缩小、矩阵放大
+//   openfl.display.BitmapData             remembers the original size (imageSourceWidth/Height)
+//   flixel.graphics.FlxGraphic            logical width/height take the original size, exposes textureScale
+//   flixel.graphics.frames.FlxFrame       sample rect shrinks by textureScale, CPU copies scale back up
+//   flixel.graphics.tile.FlxDrawQuadsItem quad is submitted with a smaller rect and a bigger matrix
 //
-// 这几个都是按 flixel 5.6.1 / openfl 9.3.3 的方法体写的，库一升级就可能对不上，
-// 对不上的时候宁可编译报错也别静默跳过。
+// these are written against the method bodies of flixel 5.6.1 / openfl 9.3.3, so a library bump can
+// stop them matching; fail the build rather than skip silently when that happens.
 class TextureCompressionMacro
 {
 	public static function buildBitmapData():Array<Field>
@@ -61,8 +61,9 @@ class TextureCompressionMacro
 			return value;
 		};
 
-		// 单帧图（大多数贴图）的帧区域是这里建的。原版按 bitmap 尺寸取，
-		// 缩过之后就只有纹理那么大，帧坐标和纹理坐标一起缩小，画出来只剩左上 1/4。
+		// single-frame images (most textures) get their frame rect here. upstream takes it from the bitmap,
+		// which after shrinking is only texture sized: frame and texture coords shrink together and the
+		// sprite draws as its top-left quarter.
 		var imageFrame = findFn(fields, 'get_imageFrame');
 		imageFrame.expr = macro {
 			if (imageFrame == null)
@@ -78,7 +79,7 @@ class TextureCompressionMacro
 	{
 		var fields = Context.getBuildFields();
 
-		// blitMatrix 是源码像素到输出像素的映射，缩过的图整体放大 1/textureScale
+		// blitMatrix maps source pixels to output pixels, so a shrunk image scales up by 1/textureScale
 		var fill = findFn(fields, 'fillBlitMatrix');
 		fill.expr = macro {
 			var scaleX = 1 / parent.textureScaleX;
@@ -92,7 +93,7 @@ class TextureCompressionMacro
 			return mat;
 		};
 
-		// ANGLE_0 那条捷径是 copyPixels(frame)，区域直接就是纹理像素，缩过的图会切歪
+		// the ANGLE_0 shortcut is copyPixels(frame), whose rect is straight texture pixels; a shrunk image cuts wrong
 		var paint = findFn(fields, 'paint');
 		paint.expr = macro {
 			bmd = checkInputBitmap(bmd, point, FlxFrameAngle.ANGLE_0, mergeAlpha, disposeIfNotEqual);
@@ -156,13 +157,13 @@ class TextureCompressionMacro
 	{
 		return switch (expr.expr)
 		{
-			// rects.push(rect.x / .y / .width / .height) —— 采样区换成纹理像素
+			// rects.push(rect.x / .y / .width / .height) - sample rect goes to texture pixels
 			case ECall({expr: EField({expr: EConst(CIdent('rects'))}, 'push')}, [arg = {expr: EField({expr: EConst(CIdent('rect'))}, field)}])
 				if (field == 'x' || field == 'y' || field == 'width' || field == 'height'):
 				var scale = (field == 'x' || field == 'width') ? macro textureScaleX : macro textureScaleY;
 				macro rects.push($e{arg} * $e{scale});
 
-			// transforms.push(matrix.a / .b / .c / .d) —— 顶点再放大回原尺寸
+			// transforms.push(matrix.a / .b / .c / .d) - vertices scale back up to the original size
 			case ECall({expr: EField({expr: EConst(CIdent('transforms'))}, 'push')}, [arg = {expr: EField({expr: EConst(CIdent('matrix'))}, field)}])
 				if (field == 'a' || field == 'b' || field == 'c' || field == 'd'):
 				var scale = (field == 'a' || field == 'b') ? macro inverseScaleX : macro inverseScaleY;
@@ -199,7 +200,7 @@ class TextureCompressionMacro
 		});
 	}
 
-	// clone 出来的 bitmap 得带着原尺寸，否则会被当成没缩过
+	// a cloned bitmap has to carry the original size, or it reads as never shrunk
 	static function patchClone(fields:Array<Field>):Void
 	{
 		var clone = null;

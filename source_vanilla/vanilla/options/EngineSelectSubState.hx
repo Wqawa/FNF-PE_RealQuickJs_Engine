@@ -13,8 +13,9 @@ class EngineSelectSubState extends MusicBeatSubstate
 	var errorText:FlxText;
 
 	#if mobile
-	// 手机上这个界面是按住 A 打开的：不等手指抬起来，confirmSelection 会在第一帧
-	// 就拿当前引擎确认掉，然后父菜单又把界面开回来，看起来就是闪一下
+	// on mobile this opens while A is still held: without waiting for the release, confirmSelection
+	// picks the current engine on the first frame and the parent menu reopens this right away,
+	// so it just looks like a one-frame flash
 	var acceptLatch:Bool = true;
 	#end
 

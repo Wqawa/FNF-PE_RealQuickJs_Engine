@@ -1,7 +1,7 @@
 package pe063;
 
-// 只有桌面有 hxdiscord_rpc 的原生库，安卓/iOS 编不进来。
-// 0.6.3 这棵树到处在调 DiscordClient（换歌名、编辑器里），所以留一个空壳顶上。
+// hxdiscord_rpc only ships native libs for desktop, so it will not build on android / ios.
+// this tree calls DiscordClient all over the place (song changes, the editors), hence the stub below.
 #if DISCORD_ALLOWED
 
 import Sys.sleep;

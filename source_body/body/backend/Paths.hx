@@ -382,8 +382,8 @@ class Paths
 				return null;
 			}
 
-			// 只改这一处：图是我们自己刚解的，缩完把原尺寸那份丢掉。
-			// 降采样必须在 cacheOnGPU 之前，那之后 image 已经被清空了。
+			// the only hook: we just decoded this ourselves, so the full-size copy is dropped after shrinking.
+			// downsampling has to happen before cacheOnGPU, that clears the image out
 			bitmap = TextureCompression.shrink(bitmap, source, true);
 		}
 

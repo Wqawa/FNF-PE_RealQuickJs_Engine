@@ -35,8 +35,8 @@ class MusicBeatSubstate extends FlxSubState
 	public var touchPad:TouchPad;
 	public var addMenuPad:Bool = true;
 
-	// 父菜单那个 pad。subState 只画自己的成员，父的留在下面又看不见，
-	// 所以进来先藏掉，出去再放回来。
+	// the parent menu's pad. a subState only draws its own members, so the parent's sits
+	// underneath unseen; hide it on entry, put it back on exit
 	var parentPad:MobileInputManager;
 
 	public function addTouchPad(DPad:String, Action:String):TouchPad
@@ -61,7 +61,7 @@ class MusicBeatSubstate extends FlxSubState
 	override function create():Void
 	{
 		super.create();
-		// 父菜单的 pad 不会跟着 subState 画出来，自己挂一套，顺便把父的藏掉
+		// the parent's pad does not come along with the subState, so mount our own and hide theirs
 		parentPad = MobileInputManager.current;
 		if(parentPad != null && parentPad != touchPad)
 			parentPad.visible = false;

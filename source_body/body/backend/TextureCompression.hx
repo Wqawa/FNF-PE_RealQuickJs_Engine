@@ -6,16 +6,16 @@ import lime.graphics.Image;
 import lime.utils.UInt8Array;
 import openfl.display.BitmapData;
 
-// 贴图落地就降采样：解码出来是全尺寸，这里直接重采样成小一号再交给 flixel。
-// flixel 仍然按原尺寸布局，靠 debug 那套 textureScale 在绘制时把 quad 缩回去，
-// 见 backend.macros.TextureCompressionMacro。
-// 比例 1 = 什么都不做；低于 1 时，长边 >= threshold 的图才动。
+// textures get downsampled as they land: decode gives full size, this resamples one size down
+// before flixel sees it. flixel still lays out at the original size; textureScale puts the quad
+// back at draw time, see backend.macros.TextureCompressionMacro.
+// ratio 1 does nothing; below 1, only images whose longest side reaches threshold are touched.
 class TextureCompression
 {
 	public static var threshold(default, null):Int = 0;
 	public static var ratio(default, null):Float = 1;
 
-	// 从哪张图来的，比例改了要从文件重新解一遍。弱引用，图销毁了自己掉出去
+	// where a graphic came from, so a new ratio can decode it off disk again. weak refs, they drop out with the graphic
 	static final sources = new haxe.ds.WeakMap<FlxGraphic, String>();
 	static final queue:Array<FlxGraphic> = [];
 	static var hooked:Bool = false;
@@ -30,7 +30,7 @@ class TextureCompression
 		apply();
 	}
 
-	// 设置项改完调这个，先把新参数吃进来，再把已加载的图排进队列重解
+	// call after the setting changes: take the new values, then queue every loaded graphic for a re-decode
 	public static function apply():Void
 	{
 		if (!readPrefs()) return;
@@ -43,8 +43,8 @@ class TextureCompression
 		}
 	}
 
-	// ClientPrefs.loadPrefs() 是在 TitleState 里跑的，比 Main.init() 晚，
-	// 所以每次用之前都重读一遍，别指望 init 那一次拿到的值。
+	// ClientPrefs.loadPrefs() runs in TitleState, later than Main.init(), so re-read on every use
+	// instead of trusting whatever init() saw
 	static function readPrefs():Bool
 	{
 		var prefs = ClientPrefs.data;
@@ -73,8 +73,8 @@ class TextureCompression
 		return scale;
 	}
 
-	// 返回缩过的图；没动就原样返回。
-	// owned = 这个 BitmapData 是刚解出来的、没人再用，缩完就把原图丢掉。
+	// returns the shrunk bitmap, or the same one when nothing changed.
+	// owned = freshly decoded and nobody else holds it, so the original is dropped after shrinking
 	public static function shrink(bitmap:BitmapData, ?path:String, owned:Bool = false):BitmapData
 	{
 		if (bitmap == null) return null;
@@ -86,7 +86,7 @@ class TextureCompression
 
 		var image = bitmap.image;
 		if (image == null || image.buffer == null || image.data == null) return bitmap;
-		// 有子区域的图（图集页）分不清边界，不碰
+		// atlas pages carry sub-regions, their bounds are unknown here; leave them alone
 		if (image.buffer.bitsPerPixel != 32 || image.offsetX != 0 || image.offsetY != 0) return bitmap;
 
 		var width = side(bitmap.width, scale);
@@ -107,7 +107,7 @@ class TextureCompression
 		return result;
 	}
 
-	// FlxGraphic 建好之后登记，之后改比例要按 path 重新解
+	// register once the FlxGraphic exists, a later ratio change re-decodes by path
 	public static function track(graphic:FlxGraphic, ?path:String):Void
 	{
 		if (graphic == null || path == null || path.length == 0) return;
@@ -131,7 +131,7 @@ class TextureCompression
 		var small = shrink(full, path);
 		if (small == full && graphic.bitmap.width == full.width && graphic.bitmap.height == full.height)
 		{
-			// 比例调回 1 时要能还原，所以这里不是直接 return
+			// going back to ratio 1 has to restore the full image, so this cannot just return
 			full.dispose();
 			return;
 		}
@@ -146,7 +146,7 @@ class TextureCompression
 	static inline function side(size:Int, scale:Float):Int
 		return Std.int(Math.max(1, Math.floor(size * scale + 1e-9)));
 
-	// 双线性重采样。straight alpha 的图先在预乘空间里滤，再原样写回 alpha。
+	// bilinear resample. straight alpha images are filtered in premultiplied space, alpha is written back untouched
 	static function resizePixels(image:Image, width:Int, height:Int):Image
 	{
 		var source = image.data;

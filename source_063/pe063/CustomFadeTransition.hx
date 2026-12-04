@@ -52,10 +52,10 @@ class CustomFadeTransition extends MusicBeatSubstate {
 			transBlack.y = transGradient.y - transBlack.height + 50;
 			leTween = FlxTween.tween(transGradient, {y: transGradient.height + 50}, duration, {
 				onComplete: function(twn:FlxTween) {
-					// 先清 leTween 再回调。destroy() 用 leTween 判断"转场有没有跑完"，
-					// 不清的话正常结束之后 destroy 还会再补一次 finishCallback ——
-					// 而那个回调就是 FlxG.resetState()，等于在销毁 state 的过程中再切一次，
-					// 直接抛 "Attempting to resetState while the current state is destroyed"。
+					// clear leTween before calling back. destroy() uses it to tell whether the transition
+					// finished, so leaving it set makes destroy fire finishCallback a second time - and that
+					// callback is FlxG.resetState(), i.e. switching again while the state is being destroyed,
+					// which throws "Attempting to resetState while the current state is destroyed".
 					leTween = null;
 					var cb:Void->Void = finishCallback;
 					finishCallback = null;
@@ -87,11 +87,11 @@ class CustomFadeTransition extends MusicBeatSubstate {
 
 	override function destroy() {
 		if(leTween != null) {
-			// 转场没跑完就被销毁了（所在 state 正在被 FlxG.switchState destroy）。
-			// 这里绝对不能同步调 finishCallback：它多半是 FlxG.resetState / switchState，
-			// 在 FlxState.destroy 里再切 state 会抛
-			// "Attempting to resetState while the current state is destroyed"，黑屏卡死。
-			// 留到下一帧，而且 state 已经没了就不再调（那种情况说明别人已经在切了）。
+			// destroyed before the transition finished (the owning state is being destroyed by FlxG.switchState).
+			// finishCallback must not run synchronously here: it is usually FlxG.resetState / switchState,
+			// and switching state inside FlxState.destroy throws
+			// "Attempting to resetState while the current state is destroyed" and leaves a black screen.
+			// defer to the next frame, and skip it when the state is already gone (someone else is switching).
 			leTween.cancel();
 			leTween = null;
 			var cb:Void->Void = finishCallback;

@@ -112,7 +112,7 @@ class OptionsState extends MusicBeatState
 			else MusicBeatState.switchState(new MainMenuState());
 		}
 		#if mobile
-		// ACCEPT 在手机上是按住状态，不加判断子界面会被每帧重开
+		// ACCEPT is a held state on mobile; without the null check the substate reopens every frame
 		else if (controls.ACCEPT && subState == null) openSelectedSubstate(options[curSelected]);
 		#else
 		else if (controls.ACCEPT) openSelectedSubstate(options[curSelected]);
