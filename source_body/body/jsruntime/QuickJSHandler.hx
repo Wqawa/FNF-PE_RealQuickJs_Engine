@@ -23,7 +23,7 @@ import backend.MusicBeatState;
 	<lib name="quickjs-ng.lib" if="windows" />
 	<lib name="-lquickjs-ng" if="linux" />
 	<lib name="-lquickjs-ng" if="mac" />
-	<!-- quickjs needs math; hxcpp's linux toolchain only links -ldl by default -->
+	<!-- quickjs needs math; the hxcpp linux toolchain only links -ldl by default -->
 	<lib name="-lm" if="linux" />
 </target>
 ')
