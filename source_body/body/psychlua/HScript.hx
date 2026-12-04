@@ -54,8 +54,9 @@ class HScript extends Iris implements IScriptHost
 		}
 
 		// Besides the on-screen line, write to testout/js_log.txt so it can be read after a run
-		// without digging through a console. JSPlayer.beginSong() clears it per song.
-		#if sys
+		// without digging through a console. Debug builds only - a release build must not leave
+		// a testout/ folder next to the exe. JSPlayer.beginSong() clears it per song.
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var f = sys.io.File.append(backend.ScriptConstants.SCRIPT_LOG, false);
@@ -607,7 +608,7 @@ class HScript extends Iris implements IScriptHost
 			reportedHaxeErrors.set(key, true);
 		}
 
-		#if sys
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var f = sys.io.File.append(backend.ScriptConstants.SCRIPT_LOG, false);

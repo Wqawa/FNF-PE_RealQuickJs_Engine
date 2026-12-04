@@ -64,10 +64,10 @@ class FunkinLua {
 	public static var Function_Continue:Dynamic = 0;
 	public static var Function_StopLua:Dynamic = 2;
 
-	// stage object order trace, diff with the [body] log
+	// stage object order trace, diff with the [body] log. debug builds only
 	public static function stageDbg(msg:String):Void
 	{
-		#if sys
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var song:String = (PlayState.SONG != null) ? PlayState.SONG.song : '?';

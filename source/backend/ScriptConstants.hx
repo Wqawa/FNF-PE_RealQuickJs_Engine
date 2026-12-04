@@ -27,7 +27,8 @@ class ScriptConstants
 		return false;
 	}
 
-	// log files, all hosts write to the same place
+	// log files, all hosts write to the same place. debug builds only - every writer is
+	// behind #if (sys && debug), so a release build never creates the folder
 	public static inline var LOG_DIR:String = './testout';
 	public static inline var SCRIPT_LOG:String = './testout/js_log.txt';
 	public static inline var STAGE_DEBUG_LOG:String = './testout/stage_dbg.txt';

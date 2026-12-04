@@ -2001,11 +2001,10 @@ class FunkinLua implements IScriptHost {
 	// used to collapse repeated warnings/errors, see ClientPrefs.data.moreLuaErrors
 	static var reportedTrace:Map<String, Bool> = new Map<String, Bool>();
 
-	// stage object order trace, diff with the [063] log
-
+	// stage object order trace, diff with the [063] log. debug builds only, see stageDbg's #if
 	public static function stageDbg(msg:String):Void
 	{
-		#if sys
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var song:String = (PlayState.SONG != null) ? PlayState.SONG.song : '?';

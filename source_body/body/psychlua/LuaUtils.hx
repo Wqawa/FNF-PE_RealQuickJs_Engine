@@ -34,7 +34,7 @@ class LuaUtils
 		var owner:String = (mod == null || mod.length == 0) ? '<global>' : mod;
 		var line:String = '[script] ' + channel + '  mod=' + owner + '  ' + path;
 		trace(line);
-		#if sys
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var f = sys.io.File.append(backend.ScriptConstants.SCRIPT_LOG, false);

@@ -22,7 +22,7 @@ class DebugSettingsSubState extends BaseOptionsMenu
 		addOption(option);
 
 		var option:Option = new Option('Show HScript Errors',
-			'If checked, HScript errors show on screen.\nUnchecked, they only go to testout/js_log.txt.',
+			'If checked, HScript errors show on screen.\nUnchecked, they stay off screen.',
 			'hscriptErrors',
 			BOOL);
 		addOption(option);

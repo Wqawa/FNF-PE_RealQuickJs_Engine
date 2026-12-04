@@ -528,7 +528,8 @@ bash manage.sh env                     # 环境体检，缺库会自动补
 - 无控制台环境（编辑器 / CI / 后台任务）带动作调用时会自动裹 `conhost --headless`，
   否则 haxe、cl、link 各弹一个黑框；真退出码走临时文件带出来（`conhost` 会把退出码吃成 0）
 - 自动回归入口已删（2026-11-24）：验收就是编译完手动进歌，mod 放 `bin/mods/<版本>/`
-- 脚本报错仍写 `bin/testout/js_log.txt`，舞台调试写 `bin/testout/stage_dbg.txt`
+- 脚本报错写 `bin/testout/js_log.txt`、舞台调试写 `bin/testout/stage_dbg.txt` —— **只有 debug 编译**
+  才写（2026-12-04 起）。release 不再往 exe 旁边落一个 `testout/` 文件夹。
 
 **最后一次自动回归全绿（2026-11-16，工具已删，仅存档）**
 

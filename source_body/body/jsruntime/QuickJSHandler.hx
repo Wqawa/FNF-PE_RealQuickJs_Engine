@@ -239,11 +239,12 @@ class QuickJSHandler
 	// ---------------------------------------------------------------- file log
 	// trace only goes to stdout, and double-clicked builds have no console, so it is lost.
 	// Script output is written to testout/js_log.txt as well, so it can be read afterwards.
+	// Debug builds only: a release build must not drop a testout/ folder next to the exe.
 	static var LOG_PATH:String = backend.ScriptConstants.SCRIPT_LOG;
 
 	public static function log(msg:String):Void
 	{
-		#if sys
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var f = sys.io.File.append(LOG_PATH, false);
@@ -256,7 +257,7 @@ class QuickJSHandler
 	/** Truncated at the start of each song so the log does not grow forever. */
 	public static function truncateLog(header:String):Void
 	{
-		#if sys
+		#if (sys && debug)
 		try {
 			sys.FileSystem.createDirectory(backend.ScriptConstants.LOG_DIR);
 			var f = sys.io.File.write(LOG_PATH, false);
