@@ -3,8 +3,13 @@
 >
 > **2026-11-16 变更（读本文前先知道这几条）：**
 > - `mods/global/` 的「全局 mod」机制已整体删除。每个版本只读 `mods/<版本>/` 和自己那本
->   `modsList.txt`，跨版本共享靠手动拷贝。`Paths.globalMods` / `Mods.pushGlobalMods`
+>   mod 清单，跨版本共享靠手动拷贝。`Paths.globalMods` / `Mods.pushGlobalMods`
 >   这些符号三棵树里都不存在了，别照着旧代码找。
+> - **2026-12-04**：mod 清单从 `mods/<版本>/modsList.txt` 挪到 exe 旁边，按版本分成
+>   `modsList_body.txt` / `modsList_1.0.4.txt` / `modsList_0.6.3.txt`。
+>   以前 body 和 vanilla 的 `ModsMenuState.saveTxt()` 还硬编码着 `'modsList.txt'`，
+>   0.6.3 整棵树也都是硬编码，于是运行时同一个清单被写到四个地方、还互相覆盖。
+>   `bin/mods/` 的内容改由 `example_mods/` 一棵目录树决定（见第六点五节）。
 > - 崩溃拦截器改成三棵树共用（`backend.EngineCrash` + `backend.CrashState`），挂在
 >   `Main.main()` 分叉之前。以前只在 `Main.new()` 里挂，切到原版 / 0.6.3 崩了连 dump 都没有。
 > - 旧版回退那三个开关（Legacy HUD / Health / Icons）并进了 Gameplay 设置，
@@ -185,9 +190,17 @@ assets/
   0.6.3/           0.6.3 树 —— preload shared week1..week7 songs videos …
   exclude/ meta/   打包/发布用的，不参与运行时寻路，留在原处
 mods/
-  body/            本体的 mod + modsList.txt
-  1.0.4/           原版的 mod + modsList.txt
+  body/            本体的 mod
+  1.0.4/           原版的 mod
+  0.6.3/           0.6.3 的 mod
 ```
+
+`bin/mods/` 就是仓库 `example_mods/` 的原样拷贝（`Project.xml` 里
+`<assets path='example_mods' rename='mods' …>`），所以想让某个版本目录出现 / 消失、
+往里塞模板文件，改 `example_mods/` 就行。lime 建不出空目录，每个版本目录里至少留一个文件
+（现在三份都是 `readme.txt`，body 另带 `modTemplate.zip`）。
+mod 清单**不在**这些目录里，在 exe 旁边：`modsList_body.txt` / `modsList_1.0.4.txt` /
+`modsList_0.6.3.txt`。
 
 （2026-11-23：原来那层 `assets/base_game` 共享素材源已经并进 `body/` 和 `1.0.4/`，
 源码结构现在和 `bin/assets/` 一一对应。代价是两份 1.0.4 素材各存一份，
@@ -217,9 +230,10 @@ public static var VERSION_DIR:String = '1.0.4';
 | `video(key)` | `assets/$VERSION_DIR/videos/…` |
 | `font(key)` | `assets/$VERSION_DIR/$folderKey` |
 | `mods(key)` | `mods/$VERSION_DIR/$key` |
-| `modsListPath()` | `mods/$VERSION_DIR/modsList.txt`（新增） |
+| `modsListPath()` | `modsList_$VERSION_DIR.txt`（2026-12-04 起；之前是 `mods/$VERSION_DIR/modsList.txt`） |
 
-`Mods.hx` 里三处硬编码 `'modsList.txt'` 全部换成 `Paths.modsListPath()`。
+`Mods.hx` 里三处硬编码 `'modsList.txt'` 全部换成 `Paths.modsListPath()`；`ModsMenuState.saveTxt()`
+里那处硬编码和 0.6.3 整棵树（`WeekData` / `ModsMenuState` / `CreditsState`）是 2026-12-04 补上的。
 
 > 2026-11-16：`mods/global/` 的「全局 mod」机制已整体移除（三棵树都删干净了）。
 > 每个版本只认自己 `mods/<版本>/` 下的 mod，跨版本共享靠手动拷贝，避免
@@ -298,7 +312,8 @@ getLibraryPathForce(file, "shared")  →  "shared:assets/shared/$file"
 1. **`[file_contents,assets/images/titleEnter.xml]`** — `TitleState` 里有一段兜底硬编码
    `"assets/images/titleEnter.png"`，改成 `assets/0.6.3/...`。
 2. **`[file_open,mods/1.0.4/modsList.txt]`** — 见上面那节，`Mods.updateModList()` 写列表前
-   要确保 `mods/<版本>/` 目录存在。
+   要确保 `mods/<版本>/` 目录存在。清单挪到 exe 旁边之后这条路径不存在了，
+   `updateModList()` 里那段建目录的兜底也跟着删了（bin 根目录永远在）。
 
 ## 七、下一步（优先级）
 

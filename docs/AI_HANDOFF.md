@@ -56,8 +56,11 @@
 | `pe063` | Psych Engine 0.6.3 | `source_063/pe063/` | `assets/0.6.3/` |
 
 三份 Options 菜单里都有 `Switch Engine`，选完写 `engine.txt` + `Sys.exit(0)`，重启生效。
-mod 同样分组：`mods/body`、`mods/1.0.4`、`mods/0.6.3`，各版本只读自己那本 `modsList.txt`
+mod 同样分组：`mods/body`、`mods/1.0.4`、`mods/0.6.3`，各版本只读自己那本 mod 清单
 （2026-11-16 起 `mods/global/` 这套「全局 mod」机制整个删掉了，那个目录不再被读取）。
+清单不在 `mods/<版本>/` 里，而是 exe 旁边按版本分开的三份：`modsList_body.txt` /
+`modsList_1.0.4.txt` / `modsList_0.6.3.txt`（2026-12-04 起），三棵树互不覆盖。
+`bin/mods/` 里出现哪些版本目录、每个目录里放什么模板文件，由仓库的 `example_mods/` 决定。
 
 细节看 `docs/HANDOFF_DUAL_ENGINE.md` 第六点五、六点六节。
 
@@ -459,8 +462,8 @@ if (controls.ACCEPT && subState == null) {
 2. 重点怀疑 `key` 是否重复带了 `images/` 前缀：0.6.3 的 `getPath('images/$key.png')`
    自己会加一次，如果 lua/上层再传 `images/xxx`，就变成 `images/images/xxx.png`。
    grep 一下调用方。
-3. 确认 mod 目录名和 `modsList.txt` 里的名字是否一致（`mods/0.6.3/<名字>`），
-   不一致 `currentModDirectory` 就查不到。
+3. 确认 mod 目录名和清单里的名字是否一致（`mods/0.6.3/<名字>`，清单是 exe 旁边的
+   `modsList_0.6.3.txt`），不一致 `currentModDirectory` 就查不到。
 4. `AtlasFrameMaker.construct` 里 `getTextFromFile('images/$key/Animation.json')`
    同样的前缀问题也查一遍。
 

@@ -111,8 +111,8 @@ CI 在 Linux / macOS 上把 `LIME_CONFIG` 指到一个不存在的文件，不�
 
 `tag` 不填就用 `build-<run_number>`，它只进 Artifact 名字，不建 Release。
 包里只有关键二进制：解压到已有 `bin` 目录里替换，或者自己从仓库的
-`assets/<版本>/` 铺素材、`mods/<版本>/` 建空目录、`engine.txt` 写 `body`
-后使用。Artifact 默认保留 90 天。
+`assets/<版本>/` 铺素材、`example_mods/` 整棵拷成 `bin/mods/`（版本目录和模板文件都在里面）、
+`engine.txt` 写 `body` 后使用。Artifact 默认保留 90 天。
 Linux 包运行时还需要本机有 VLC/libvlc（hxvlc 链的是系统库）；Windows / macOS
 的 VLC 库已经在包里。
 
@@ -281,8 +281,8 @@ apk 里的目录，所以布局表写在 `MobileLayouts.hx` 里。
 - 存档不在这儿：`FlxG.save` 走 `applicationStorageDirectory + company/file`，
   落在 `<应用存储>/RealQuickJS/realQuickJSEngine/`。
 
-放 mod：`.../files/.realQuickJSEngine/mods/body/<mod 名>/`，清单是
-`mods/body/modsList.txt`（`Paths.mods()` 就是 `mods/<VERSION_DIR>/`）。
+放 mod：`.../files/.realQuickJSEngine/mods/body/<mod 名>/`，清单是 exe 旁边的
+`modsList_body.txt`（`Paths.mods()` 就是 `mods/<VERSION_DIR>/`）。
 
 ## 触屏按键
 

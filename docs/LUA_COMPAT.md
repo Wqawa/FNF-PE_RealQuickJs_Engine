@@ -161,7 +161,7 @@ Windows 上原来走的是 `Application.current.window.alert(...)`：任何一�
 
 修：改成 `trace` + 屏幕红字（`addTextToDebug`），错误信息不变，不再拦人。
 
-验证：往 `mods/scripts/` 里放一个语法错误的 `broken_probe.lua`，其余 137 项依旧全过。
+验证：往 `mods/body/scripts/` 里放一个语法错误的 `broken_probe.lua`，其余 137 项依旧全过。
 
 ### 第 5 轮：stage / notetype / event 三类脚本
 

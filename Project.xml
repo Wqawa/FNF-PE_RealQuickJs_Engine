@@ -208,9 +208,12 @@
 	     officialBuild 才进包。现在三棵树的素材各自完整，周目录直接在各自那段里声明。 -->
 	<define name="CHECK_FOR_UPDATES" if="desktop officialBuild"/>
 
+	<!-- bin/mods 的内容完全由 example_mods/ 决定：整棵目录树原样铺过去。
+	     想让某个版本目录出现 / 消失、往里加模板文件，都改 example_mods 就行。
+	     lime 建不出空目录，所以每个版本目录里至少留一个文件（现在是 readme.txt）。 -->
 	<section if="MODS_ALLOWED">
-		<assets path='example_mods' rename='mods/body' embed='false' type='template' unless="mac"/>
-		<assets path='example_mods' rename='mods/body' embed='false' if="mac"/>
+		<assets path='example_mods' rename='mods' embed='false' type='template' unless="mac"/>
+		<assets path='example_mods' rename='mods' embed='false' if="mac"/>
 		<assets path='list.txt' rename='mods/body/modsList.txt' />
 	</section>
 	<assets path='art/readme.txt' rename='do NOT readme.txt' />
