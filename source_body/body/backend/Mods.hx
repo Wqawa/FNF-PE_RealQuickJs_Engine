@@ -178,7 +178,7 @@ class Mods
 			trace(e);
 		}
 		
-		// Scan for folders that aren't on modsList.txt yet
+		// Scan for folders that aren't on the mod list yet
 		for (folder in getModDirectories())
 		{
 			if(folder.trim().length > 0 && FileSystem.exists(Paths.mods(folder)) && FileSystem.isDirectory(Paths.mods(folder)) &&
@@ -198,17 +198,12 @@ class Mods
 			fileStr += values[0] + '|' + (values[1] ? '1' : '0');
 		}
 
-		// The version folder may not exist on first run (just switched to vanilla), and
-		// saveContent would throw file_open. Create it first; a failed write must not break boot.
+		// the list lives next to the exe, so there is no folder to create; a failed write must not break boot
 		var listPath:String = Paths.modsListPath();
-		var listDir:String = haxe.io.Path.directory(listPath);
-		if(listDir != null && listDir.length > 0 && !FileSystem.exists(listDir))
-			FileSystem.createDirectory(listDir);
-
 		try File.saveContent(listPath, fileStr)
 		catch(e:Dynamic) trace('Mods: failed to save $listPath: $e');
 		updatedOnState = true;
-		//trace('Saved modsList.txt');
+		//trace('Saved the mod list');
 		#end
 	}
 

@@ -452,6 +452,12 @@ class Paths
 		return 'mods/0.6.3/' + key;
 	}
 
+	// this version's own mod list; versions do not touch each other's.
+	// next to the exe, not inside mods/0.6.3/, so a build never scatters copies around bin/
+	inline static public function modsListPath():String {
+		return 'modsList_0.6.3.txt';
+	}
+
 	inline static public function modsFont(key:String) {
 		return modFolders('fonts/' + key);
 	}

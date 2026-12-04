@@ -462,9 +462,10 @@ class Paths
 	inline static public function mods(key:String = '')
 		return 'mods/$VERSION_DIR/$key';
 
-	/** This version's own modsList.txt; versions do not touch each other's. */
+	// this version's own mod list; versions do not touch each other's.
+	// next to the exe, not inside mods/<version>/, so a build never scatters copies around bin/
 	inline static public function modsListPath():String
-		return 'mods/$VERSION_DIR/modsList.txt';
+		return 'modsList_$VERSION_DIR.txt';
 
 	inline static public function modsJson(key:String)
 		return modFolders('data/' + key + '.json');

@@ -210,11 +210,11 @@
 
 	<!-- bin/mods 的内容完全由 example_mods/ 决定：整棵目录树原样铺过去。
 	     想让某个版本目录出现 / 消失、往里加模板文件，都改 example_mods 就行。
-	     lime 建不出空目录，所以每个版本目录里至少留一个文件（现在是 readme.txt）。 -->
+	     lime 建不出空目录，所以每个版本目录里至少留一个文件（现在是 readme.txt）。
+	     mod 清单（modsList_<版本>.txt）不在这里铺：游戏首次进 mod 菜单时自己写在 exe 旁边。 -->
 	<section if="MODS_ALLOWED">
 		<assets path='example_mods' rename='mods' embed='false' type='template' unless="mac"/>
 		<assets path='example_mods' rename='mods' embed='false' if="mac"/>
-		<assets path='list.txt' rename='mods/body/modsList.txt' />
 	</section>
 	<assets path='art/readme.txt' rename='do NOT readme.txt' />
 
